@@ -1,0 +1,196 @@
+---
+title: 'Software Engineering in the AI Era: A Knowledge Process Perspective with Cognitive Modes and Modeling'
+date: '2025-05-25'
+tags: ['Software Engineering', 'Knowledge Management', 'Cynefin Framework', 'LLM', 'Modeling']
+series: 'Xu Hao·Software Engineering in the AI Era'
+categories: 'backend'
+summary: 'This article reimagines software engineering as a knowledge - driven process, exploring how business/architecture knowledge, cognitive modes (via the Cynefin framework), and model - based analysis shape development. It lays the groundwork for leveraging LLMs to optimize knowledge flow in modern workflows.'
+images: ['/static/images/banners/9.jpeg']
+authors: ['default']
+---
+
+# Software Engineering in the AI Era: A Knowledge Process Perspective
+
+In the AI - driven era, software development is no longer merely about coding; it's about **managing knowledge**. To build efficient and adaptive systems, we must recognize that software is a _carrier of knowledge_, not just a product. This post integrates three key perspectives to redefine our approach to engineering:
+
+1. Viewing software as a vessel for _business knowledge_ and _architectural knowledge_.
+2. Analyzing development workflows through _cognitive behavior models_ (using the Cynefin framework).
+3. Employing _model unfolding_ to bridge business requirements and technical implementation.
+
+## 1. Knowledge: The True “Product” in Software
+
+Software, similar to a book, is a **carrier**; the real value lies in the _knowledge_ it embodies. Let's break down the two crucial knowledge types in software:
+
+### Business Knowledge: Solving Real - World Problems
+
+Business knowledge includes domain logic, industry rules, and user workflows — the “why” behind the software. For instance, the checkout process of an e - commerce app isn't just code; it's the _knowledge of payment workflows, inventory management, and compliance rules_.
+
+This knowledge isn't limited to software. It also exists in:
+
+- **People**: A team member could manually process orders (though less efficiently than software).
+- **Organizations**: Departments coordinate through processes (e.g., finance approves payments, the warehouse fulfills orders).
+
+```mermaid
+flowchart LR
+    A[Business Knowledge] --> B[Software as Carrier]
+    A --> C[People (Trained Experts)]
+    A --> D[Organizations (Processes/Teams)]
+    B --> E[Features: Checkout, Reporting, etc.]
+    C --> E
+    D --> E
+```
+
+### Architectural Knowledge: Building the System
+
+Architectural knowledge answers _“how”_ to build the system: component design, interaction patterns, and scalability. It has two roles:
+
+- **Explicit**: Diagrams and documents that explain the system structure (e.g., microservices vs. monolith).
+- **Tacit**: Guiding how new features map to components (a “gut feel” from experienced architects).
+
+## 2. Software Development as a Knowledge Flow Process
+
+Developing software is a _cycle of knowledge creation, transfer, and application_. Let's map this to real - world workflows:
+
+### The Iterative “Probe - Sense - Respond” Cycle
+
+Modern development (Agile, Lean Startup) follows an iterative loop:
+
+- **Probe**: Build a prototype or feature (encode knowledge into software).
+- **Sense**: Gather feedback (validate if the software solves the problem).
+- **Respond**: Refine the solution (update knowledge in the system).
+
+This is similar to Lean Startup’s _Build - Measure - Learn_ and applies to both business logic (Does this feature meet user needs?) and architecture (Does this design scale?).
+
+```mermaid
+flowchart LR
+    A[Probe: Build] --> B[Measure: Sense Feedback]
+    B --> C[Learn: Respond/Refine]
+    C --> A
+```
+
+### From Business Knowledge to Software Requirements
+
+Before coding, we translate business knowledge into _software requirements_:
+
+1. Define the **target solution** (e.g., “How should this loan approval workflow work?”).
+2. Break it into features (e.g., “Automate document verification”).
+
+This uses a _“Sense - Analyze - Respond”_ cognitive mode (more on this later) — we analyze the business context to map knowledge to technical tasks.
+
+### Architecture: Guiding Technical Implementation
+
+Architectural knowledge dictates _non - functional quality_ (performance, scalability). When building features:
+
+- Architects use tacit knowledge to split work across components.
+- If the architecture “rots,” it fails to guide task breakdown, leading to messy code.
+
+### Balancing Quality: Functional vs. Non - Functional
+
+Quality assurance (code reviews, testing) also relies on cognitive modes:
+
+- **Code reviews** (Probe - Sense - Respond): Developers “probe” with code, peers “sense” issues, and then “respond” with fixes.
+- **Testing strategies** (Sense - Analyze - Respond): Teams “sense” requirements, “analyze” test types (unit, integration), and then “respond” with test cases.
+
+## 3. Model Unfolding: Bridging Business and Tech
+
+Models are _condensed knowledge_ — they simplify complex business logic into reusable abstractions. Let's see how to _unfold_ models to explain real - world behavior.
+
+### Example: Student Enrollment System
+
+Consider a college enrollment system with a domain model:
+
+- `College → AcademicProgram → Offer → StudentEnrollment`
+
+To test “Students need an offer to enroll,” we use _Given - When - Then_ (behavior - driven development) and **model unfolding**:
+
+#### Scenario 1: Student with an offer enrolls
+
+- **Given**: A student has an offer (but no enrollment).
+- **When**: They attempt to enroll.
+- **Then**: A new `StudentEnrollment` links to their `Offer`.
+
+```mermaid
+sequenceDiagram
+    participant Student
+    participant Offer
+    participant StudentEnrollment
+    Student->>Offer: Exists (no enrollment)
+    Student->>StudentEnrollment: Enroll
+    Note over StudentEnrollment: Links to Offer’s AcademicProgram
+```
+
+#### Scenario 2: Student without an offer enrolls
+
+- **Given**: A student has no offer.
+- **When**: They attempt to enroll.
+- **Then**: No `StudentEnrollment` is created.
+
+```mermaid
+sequenceDiagram
+    participant Student
+    participant Offer
+    participant StudentEnrollment
+    Student->>Offer: Does not exist
+    Student->>StudentEnrollment: Enroll
+    Note over StudentEnrollment: No enrollment created
+```
+
+### Time Dimensions in Models
+
+Models also encode _temporal relationships_ (e.g., a `College` exists before its `AcademicPrograms`, which exist before `Offers`). Unfolding models with time clarifies data lifecycles:
+
+```mermaid
+timeline
+    title Enrollment Timeline
+    section Preconditions
+        College : Exists
+        AcademicProgram : Exists (linked to College)
+        Student : Exists
+    section Trigger: Enroll
+        Offer : Exists (linked to AcademicProgram, Student)
+        StudentEnrollment : Created (linked to Offer)
+```
+
+## 4. Cognitive Modes: How We Process Knowledge (via Cynefin)
+
+The **Cynefin framework** classifies problem - solving into five cognitive modes. For software, we focus on three: _Clear, Complicated, and Complex_.
+
+### 1. Clear (Known/Knowns)
+
+- **When**: Problems have obvious and universal solutions.
+- **Behavior**: Sense → Categorize → Respond.
+- **Example**: A bank teller processes a routine deposit (they “sense” the request, “categorize” it as a deposit, and then “respond” with the deposit workflow).
+
+### 2. Complicated (Known Unknowns)
+
+- **When**: Multiple valid solutions exist, but expertise is needed to choose.
+- **Behavior**: Sense → Analyze → Respond.
+- **Example**: A doctor diagnoses symptoms (they “sense” symptoms, “analyze” test results, and then “respond” with a treatment plan).
+
+### 3. Complex (Unknown Unknowns)
+
+- **When**: Solutions emerge through experimentation (no pre - defined answer).
+- **Behavior**: Probe → Sense → Respond.
+- **Example**: A startup tests a new feature (they “probe” with a MVP, “sense” user feedback, and then “respond” by pivoting).
+
+### Cynefin in Software Development
+
+| Mode        | Cognitive Behavior           | Knowledge Type            | Example in Dev          |
+| ----------- | ---------------------------- | ------------------------- | ----------------------- |
+| Clear       | Sense → Categorize → Respond | Explicit/Tacit (mastered) | Routine deployments     |
+| Complicated | Sense → Analyze → Respond    | Tacit (expertise)         | Architectural decisions |
+| Complex     | Probe → Sense → Respond      | Tacit (learning)          | Product innovation      |
+
+## 5. Preparing for LLM - Assisted Development
+
+LLMs excel at _unlocking tacit knowledge_ and accelerating knowledge flow. Here’s how these concepts set the stage:
+
+- **Knowledge Carriers**: LLMs can ingest business/architectural knowledge (documents, models) to generate code or test cases.
+- **Cognitive Modes**: LLMs can simulate “Complicated” analysis (e.g., debugging) or “Complex” exploration (e.g., ideating new features).
+- **Model Unfolding**: LLMs can expand domain models into test scenarios or API designs (more in future posts!).
+
+# Final Thoughts
+
+By redefining software engineering as a **knowledge process** — where business logic, architecture, and cognitive modes intersect — we unlock new ways to optimize workflows. As LLMs reshape how we work, understanding these foundations allows us to harness AI to _accelerate knowledge transfer_, not just write code faster.
+
+In future posts, we’ll delve deeper into using LLMs to automate “model unfolding” and supercharge each cognitive mode. For now, start viewing your codebase as a knowledge repository — your next optimization might be there.

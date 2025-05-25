@@ -1,0 +1,303 @@
+---
+title: 'Test-Driven Development: Workflow, Practical Implementation, and Refactoring with a Command-Line Parser Example'
+date: '2025-05-25'
+tags: ['TDD', 'Software Engineering', 'Refactoring', 'Java']
+series: 'Xu Hao·70 Lectures on TDD Project Practice'
+categories: 'testing'
+summary: "This article explores Test-Driven Development (TDD) fundamentals, walks through building a command-line argument parser with TDD, demonstrates refactoring techniques, and explains TDD's engineering advantages in requirement understanding and architectural consistency."
+images: ['/static/images/banners/tdd.jpg']
+authors: ['default']
+---
+
+# Test-Driven Development: Workflow, Practical Implementation, and Refactoring with a Command-Line Parser Example
+
+Test-Driven Development (TDD) is more than just a testing technique—it’s an engineering methodology that structures how we understand requirements, design systems, and deliver working software. In this guide, we’ll break down TDD’s core workflow, walk through a hands-on example of building a command-line argument parser, and explore how refactoring fits into the TDD cycle. Let’s dive in.
+
+## 1. TDD Fundamentals: Principles and Workflow
+
+### Core Principles of TDD
+
+TDD follows a simple yet powerful mantra: **Red → Green → Refactor**. Here’s what each step means:
+
+- **Red**: Write a failing test (it might not even compile) that defines a small piece of required behavior.
+- **Green**: Write the minimal production code needed to make that test pass—_even if it’s messy_.
+- **Refactor**: Improve the code’s structure (eliminate duplication, fix “code smells”) without breaking functionality.
+
+But tests don’t appear out of thin air. To answer _“What tests should I write?”_, we use **task decomposition**—a critical precursor to the Red/Green/Refactor cycle.
+
+### Task Decomposition: The “Pre-TDD” Step
+
+Task decomposition ensures we break requirements into testable, actionable pieces. Here’s the process visualized:
+
+```mermaid
+flowchart LR
+    A[Conceptualize Usage & API] --> B[Outline Components & Architecture]
+    B --> C[Split Requirements into Feature Points<br>Happy Path + Edge Cases]
+    C --> D[Map Feature Points to Components]
+    D --> E[Write Tests for Split Features]
+    E --> F[Red/Green/Refactor Cycle]
+```
+
+1. **Conceptualize Usage & API**: Imagine how users will interact with your code. For a command-line parser, this means defining how flags like `--port 8080` map to code structures.
+2. **Outline Components**: Sketch high-level components (e.g., a `Parser` class, a `Validator` module). If architecture is unclear, start with a single component.
+3. **Split Feature Points**: Break requirements into small, testable units (e.g., “parse boolean flags”, “handle integer lists”). Include both successful (happy path) and error (sad path) scenarios.
+4. **Map to Components**: Assign feature points to components (e.g., a `BooleanParser` class handles boolean flags).
+5. **Write Tests**: For each feature point, write a test that fails (Red phase).
+
+## 2. Hands-On: Building a Command-Line Argument Parser with TDD
+
+Let’s apply TDD to build a command-line parser inspired by _Clean Code_’s example. The parser must handle:
+
+- Boolean flags (e.g., `-l` → `true` if present).
+- Single values (e.g., `-p 8080` → integer `8080`).
+- Lists (e.g., `-g hello world` → string list `["hello", "world"]`).
+- Default values (e.g., unset boolean → `false`, unset integer → `0`).
+
+### Step 1: API Design & Component Sketch
+
+First, define how users will interact with the parser. We’ll use a declarative API with annotations. For example:
+
+```java
+public class AppConfig {
+    @Option("l") boolean log;
+    @Option("p") int port;
+    @Option("d") String dir;
+    @Option("g") List<String> greetings;
+
+    // Constructor used by the parser to inject values
+    public AppConfig(boolean log, int port, String dir, List<String> greetings) {
+        this.log = log;
+        this.port = port;
+        this.dir = dir;
+        this.greetings = greetings;
+    }
+}
+
+// Usage example:
+AppConfig config = Args.parse(AppConfig.class, "-l", "-p", "8080", "-d", "/logs", "-g", "hello", "world");
+```
+
+### Step 2: Task Decomposition for Features
+
+Break the requirement into testable tasks (start with the simplest):
+
+1. Parse boolean flags (e.g., `-l` → `true`).
+2. Parse single integer values (e.g., `-p 8080` → `8080`).
+3. Parse single string values (e.g., `-d /logs` → `"/logs"`).
+4. Parse string lists (e.g., `-g hello world` → `["hello", "world"]`).
+5. Handle default values (e.g., unset `-p` → `0`).
+
+### Step 3: Red/Green Cycle for Each Task
+
+Let’s focus on the first task: _parse boolean flags_.
+
+#### Red Phase: Write a Failing Test
+
+```java
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+public class ArgsTest {
+    @Test
+    void parseBooleanFlag() {
+        AppConfig config = Args.parse(AppConfig.class, "-l");
+        assertTrue(config.log); // Fails initially (no production code)
+    }
+}
+```
+
+#### Green Phase: Write Minimal Code to Pass
+
+In `Args.java`, implement the simplest logic to make the test pass (temporary “messy” code is acceptable here):
+
+```java
+public class Args {
+    public static <T> T parse(Class<T> optionsClass, String... args) {
+        try {
+            // Temporarily hardcode for boolean support
+            return (T) optionsClass.getConstructor(boolean.class).newInstance(true);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+}
+```
+
+The test now passes (Green phase).
+
+#### Repeat for Other Tasks
+
+For integer parsing (`-p 8080`), add a test:
+
+```java
+@Test
+void parseIntegerValue() {
+    AppConfig config = Args.parse(AppConfig.class, "-p", "8080");
+    assertEquals(8080, config.port);
+}
+```
+
+Update `Args.parse` to handle integers (keep it simple, even if brittle):
+
+```java
+public static <T> T parse(Class<T> optionsClass, String... args) {
+    try {
+        List<String> arguments = Arrays.asList(args);
+        Constructor<?> constructor = optionsClass.getDeclaredConstructors()[0];
+        Object[] values = new Object[constructor.getParameterCount()];
+
+        // Temporarily hardcode index for port parameter
+        values[1] = Integer.parseInt(arguments.get(1));
+        return (T) constructor.newInstance(values);
+    } catch (Exception e) {
+        throw new RuntimeException(e);
+    }
+}
+```
+
+## 3. Refactoring: Eliminating Code Smells
+
+After implementing core features, our code has **two critical “code smells”**:
+
+- Conditional branches for different data types (boolean, int, string).
+- Duplication in parsing logic (e.g., integer and string parsing both use `indexOf`).
+
+### Smell 1: Conditional Branches for Types
+
+The `parseOption` method (simplified) uses brittle conditionals:
+
+```java
+private static Object parseOption(List<String> args, Parameter param) {
+    Option option = param.getAnnotation(Option.class);
+    if (param.getType() == boolean.class) {
+        return args.contains("-" + option.value());
+    }
+    if (param.getType() == int.class) {
+        int index = args.indexOf("-" + option.value());
+        return Integer.parseInt(args.get(index + 1));
+    }
+    if (param.getType() == String.class) {
+        int index = args.indexOf("-" + option.value());
+        return args.get(index + 1);
+    }
+    throw new IllegalArgumentException("Unsupported type");
+}
+```
+
+### Refactor: Replace Conditionals with Polymorphism
+
+Create a `TypeParser` interface to handle type-specific parsing:
+
+```java
+interface TypeParser {
+    Object parse(List<String> args, Option option);
+}
+
+class BooleanParser implements TypeParser {
+    @Override
+    public Object parse(List<String> args, Option option) {
+        return args.contains("-" + option.value());
+    }
+}
+
+class IntParser implements TypeParser {
+    @Override
+    public Object parse(List<String> args, Option option) {
+        int index = args.indexOf("-" + option.value());
+        return Integer.parseInt(args.get(index + 1));
+    }
+}
+
+class StringParser implements TypeParser {
+    @Override
+    public Object parse(List<String> args, Option option) {
+        int index = args.indexOf("-" + option.value());
+        return args.get(index + 1);
+    }
+}
+```
+
+Update `parseOption` to use these parsers (eliminating conditionals):
+
+```java
+private static final Map<Class<?>, TypeParser> PARSER_MAP = Map.of(
+    boolean.class, new BooleanParser(),
+    int.class, new IntParser(),
+    String.class, new StringParser()
+);
+
+private static Object parseOption(List<String> args, Parameter param) {
+    Option option = param.getAnnotation(Option.class);
+    TypeParser parser = PARSER_MAP.get(param.getType());
+    if (parser == null) {
+        throw new IllegalArgumentException("Unsupported type: " + param.getType());
+    }
+    return parser.parse(args, option);
+}
+```
+
+### Smell 2: Duplication in Parsers
+
+Notice `IntParser` and `StringParser` both use `indexOf` and access the next argument. Extract a reusable helper:
+
+```java
+abstract class BaseParser implements TypeParser {
+    protected int findOptionIndex(List<String> args, Option option) {
+        return args.indexOf("-" + option.value());
+    }
+}
+
+class IntParser extends BaseParser {
+    @Override
+    public Object parse(List<String> args, Option option) {
+        int index = findOptionIndex(args, option);
+        return Integer.parseInt(args.get(index + 1));
+    }
+}
+
+class StringParser extends BaseParser {
+    @Override
+    public Object parse(List<String> args, Option option) {
+        int index = findOptionIndex(args, option);
+        return args.get(index + 1);
+    }
+}
+```
+
+## 4. Engineering Advantages of TDD
+
+TDD isn’t just about testing—it’s about _reducing engineering friction_ in four key ways:
+
+### 1. Requirement Clarity: “No Test → No Understanding”
+
+If you can’t write a test for a feature, you don’t truly understand the requirement. TDD makes this explicit:
+
+- Teams avoid building features in a vacuum.
+- Stakeholders can gauge progress by reviewing tests (not just “lines of code”).
+
+### 2. Architectural Alignment: “Consistent Component Splitting”
+
+TDD forces teams to agree on _how_ to split work (via task decomposition). If two developers split the same feature into different components, it reveals architectural misunderstandings _early_—not after weeks of rework.
+
+### 3. Cost Efficiency in Uncertainty
+
+Not all requirements are “buildable” with clear, testable steps. TDD helps:
+
+- **High certainty**: Features with tests are built efficiently.
+- **Low certainty**: Features without tests enter “exploration mode” (e.g., prototypes). TDD makes it easy to pivot when requirements are unclear.
+
+### 4. Safe Refactoring
+
+Tests act as a safety net. When refactoring (e.g., replacing conditionals with polymorphism), run tests to ensure functionality stays intact. This eliminates fear of breaking code—a cornerstone of agile development.
+
+## Conclusion
+
+TDD is a _disciplined_ approach to software development. By separating “building features” (Red/Green) from “improving structure” (Refactor), it reduces the cognitive load of delivering high-quality software. The command-line parser example shows how TDD:
+
+- Turns vague requirements into testable tasks.
+- Encourages incremental progress with quick feedback loops.
+- Makes refactoring safe and systematic.
+
+As you practice TDD, remember: tests aren’t just for validation—they’re a blueprint for understanding requirements _and_ architecture. Start small, embrace the Red/Green/Refactor cycle, and watch how TDD transforms both your code and your team’s efficiency.
+
+**Next Steps**: In future posts, we’ll extend the command-line parser to handle lists, default values, and error handling—all while using TDD to stay focused and efficient.

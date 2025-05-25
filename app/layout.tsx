@@ -6,7 +6,7 @@ import '../css/cjk-font.css'
 
 import clsx from 'clsx'
 import type { Metadata } from 'next'
-import { JetBrains_Mono, Nunito, Playpen_Sans } from 'next/font/google'
+import { Inter, JetBrains_Mono, Playpen_Sans } from 'next/font/google'
 import { UmamiAnalytics } from '~/components/analytics/umami'
 import { Footer } from '~/components/footer'
 import { Header } from '~/components/header'
@@ -23,20 +23,19 @@ const FONT_PLAYPEN_SANS = Playpen_Sans({
   variable: '--font-playpen-sans',
 })
 
-const FONT_NUNITO = Nunito({
-  subsets: ['latin'],
-  display: 'swap',
-  style: ['normal', 'italic'],
-  weight: ['400', '500', '600', '700', '800'],
-  variable: '--font-nunito',
-})
-
 const FONT_JETBRAINS_MONO = JetBrains_Mono({
   weight: ['400', '500', '600'],
   subsets: ['latin'],
   style: ['normal', 'italic'],
   display: 'swap',
   variable: '--font-jetbrains-mono',
+})
+
+const FONT_INTER = Inter({
+  subsets: ['latin'],
+  display: 'swap',
+  weight: ['400', '500', '600', '700', '800'],
+  variable: '--font-inter',
 })
 
 // 添加Source Han Sans字体
@@ -62,10 +61,10 @@ const FONT_SOURCE_HAN_SANS = localFont({
   display: 'swap',
 })
 
-// 添加适合中文显示的字体配置
+// 修改字体配置为英文优先
 const FONT_FALLBACK_CSS = {
-  fontFallback: `var(--font-jetbrains-mono), 'Source Han Sans SC', 'Noto Sans SC', 'Microsoft YaHei', 'PingFang SC', 'Hiragino Sans GB', sans-serif`,
-  codeFontFallback: `var(--font-jetbrains-mono), 'Source Han Sans SC', 'Noto Sans SC', 'Microsoft YaHei', monospace`,
+  fontFallback: `var(--font-inter), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`,
+  codeFontFallback: `var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace`,
 }
 
 export let metadata: Metadata = {
@@ -81,7 +80,7 @@ export let metadata: Metadata = {
     url: './',
     siteName: SITE_METADATA.title,
     images: [SITE_METADATA.socialBanner],
-    locale: 'zh-CN',
+    locale: 'en-US',
     type: 'website',
   },
   alternates: {
@@ -116,9 +115,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       lang={SITE_METADATA.language}
       className={clsx(
         'scroll-smooth',
-        FONT_NUNITO.variable,
         FONT_JETBRAINS_MONO.variable,
-        FONT_PLAYPEN_SANS.variable
+        FONT_PLAYPEN_SANS.variable,
+        FONT_INTER.variable,
+        FONT_SOURCE_HAN_SANS.variable
       )}
       suppressHydrationWarning
       style={
@@ -159,6 +159,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           'bg-white text-neutral-900',
           'dark:bg-dark dark:text-gray-100',
         ])}
+        suppressHydrationWarning
       >
         <TiltedGridBackground className="inset-x-0 top-0 z-[-1] h-[50vh]" />
         <ThemeProviders>

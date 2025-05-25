@@ -3,6 +3,8 @@ import { Image, Zoom, type ImageProps } from '~/components/ui/image'
 import { Link } from '~/components/ui/link'
 import { Twemoji } from '~/components/ui/twemoji'
 import { CodeTitle } from './code-title'
+import { InlineCode } from './inline-code'
+import { Mermaid } from './mermaid'
 import { Pre } from './pre'
 import { TableWrapper } from './table-wrapper'
 
@@ -16,7 +18,9 @@ export const MDX_COMPONENTS: MDXComponents = {
   },
   Twemoji,
   CodeTitle,
+  Mermaid,
   a: Link,
+  code: InlineCode,
   pre: Pre,
   table: TableWrapper,
 }

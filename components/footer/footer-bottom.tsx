@@ -14,26 +14,26 @@ export function FooterBottom() {
       ])}
     >
       <div className="text-center md:text-left">
-        © {new Date().getFullYear()} 技术领航站. 保留所有权利.
+        © {new Date().getFullYear()} Tech Navigator. All rights reserved.
       </div>
       <div className="flex items-center space-x-4">
         <Link
           href="/privacy"
           className="transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
         >
-          隐私政策
+          Privacy Policy
         </Link>
         <Link
           href="/terms"
           className="transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
         >
-          服务条款
+          Terms of Service
         </Link>
         <Link
           href="/sitemap.xml"
           className="transition-colors hover:text-indigo-600 dark:hover:text-indigo-400"
         >
-          站点地图
+          Sitemap
         </Link>
       </div>
     </div>

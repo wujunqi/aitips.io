@@ -1,0 +1,245 @@
+---
+title: 'Modern React Development: Architecture, JSX, and Team Practices'
+date: '2025-05-25'
+tags: ['React', 'Frontend', 'JSX', 'Team Collaboration', 'Engineering']
+series: 'Modern React Web Development Practice'
+categories: 'frontend'
+summary: 'Explore React from architectural design, master JSX fundamentals, and learn team collaboration strategies for large-scale projects, with insights into open-source practices.'
+images: ['/static/images/banners/react-architecture.jpg']
+authors: ['default']
+---
+
+React has dominated frontend development rankings for years, but understanding _why_ it’s powerful requires looking beyond popularity. This guide dives into React’s architectural fit, JSX’s role in declarative UIs, and best practices for team collaboration—all through real-world analogies and actionable examples.
+
+## Part 1: Architecting React Apps—From High-Level Design to Implementation
+
+Imagine building a frontend app like _skydiving_: you start with a high-altitude view of the landscape, then refine your focus as you descend. Let’s break down frontend architecture using this metaphor.
+
+### 1.1 Classifying Frontend Applications (The "30,000-Foot View")
+
+Frontend apps exist in diverse environments. Here’s how they’re structured:
+
+```mermaid
+flowchart LR
+    B[S] --> Browser[Browser]
+    Browser --> H5[Mobile H5]
+    Browser --> Desktop[Desktop Web]
+    B[S] --> Server[Server]
+    C[S] --> Client[Client]
+    Client --> MobileApp[Mobile App]
+    Client --> PC[PC Client]
+    C[S] --> Server2[Server]
+    Browser --> Hybrid[Hybrid (Webview-based)]
+```
+
+- **B/S (Browser-Server)**: Web apps running in browsers (desktop/mobile H5).
+- **C/S (Client-Server)**: Native apps (mobile/desktop) with backend services.
+- **Hybrid**: Webview-based apps blending native and web capabilities.
+
+React excels in **browser-based UIs** (desktop web and mobile H5), so we’ll focus here.
+
+### 1.2 Logical Architecture (The "1,000-Foot View")
+
+As you descend, you’ll see the _logical structure_ of a Single-Page App (SPA). A typical SPA includes:
+
+```mermaid
+flowchart TB
+    subgraph Frontend[Frontend App (SPA)]
+        Business[Business Modules]
+        Comm[Common Modules<br>Server Comm, Routing, Forms, Error Handling]
+    end
+    Frontend --> Backend[Backend<br>API Gateway, Services, DB]
+    subgraph UX[UX Support]
+        DesignSystem[Design System]
+        Responsive[Responsive Layout]
+        Accessibility[Accessibility]
+    end
+    UX --> Frontend
+    subgraph Infra[Infra]
+        Build[Build/Compile]
+        CI[CI/CD]
+        Testing[Automated Testing]
+        Ops[Ops Tools]
+    end
+    Infra --> Frontend
+    Infra --> Backend
+    subgraph Runtime[Runtime]
+        Auth[Authentication]
+        Authz[Authorization]
+        Monitoring[Frontend Monitoring]
+        Config[Config Management]
+    end
+    Runtime --> Frontend
+    Runtime --> Backend
+```
+
+- **Business Modules**: Feature-specific code (e.g., a kanban board).
+- **Common Modules**: Reusable logic (API calls, routing, form handling).
+- **UX/Infra/Runtime**: Supporting layers (design systems, CI/CD, auth).
+
+### 1.3 Application Architecture (The "Landing Zone")
+
+At lower altitude, we examine _technical patterns_ like MVC (Model-View-Controller) and its variants (MVVM, MVI). React aligns with **MVI (Model-View-Intent)**, emphasizing unidirectional data flow:
+
+```mermaid
+flowchart LR
+    View --> Intent[User Intent]
+    Intent --> Model[State Management]
+    Model --> View[Re-render]
+```
+
+React’s core contributions here:
+
+- **JSX**: Declarative syntax for defining views.
+- **Virtual DOM**: Efficiently syncs UI with state.
+- **Components**: Encapsulate UI and logic.
+
+## Part 2: Tech Stack Selection & React’s Role
+
+Once you’ve “landed,” it’s time to “loot” (choose tools). Let’s map React to key frontend concerns.
+
+### 2.1 Language & Tooling
+
+Browsers natively support HTML/CSS/JS, but modern projects use:
+
+- **TypeScript**: A typed superset of JS (React has first-class TS support).
+- **CSS Preprocessors** (Sass/LESS): Extend CSS with variables/modules.
+- **Babel**: Transpiles modern JS (ES2020+) for older browsers.
+
+### 2.2 How React Solves Core Problems
+
+React doesn’t try to be “all-in-one”—it focuses on _view layer + state management_, then leverages its ecosystem for other needs:
+
+| Concern              | React’s Built-In Solution     | Ecosystem Tools            |
+| -------------------- | ----------------------------- | -------------------------- |
+| MVC/State Management | JSX, Unidirectional Data Flow | Redux, MobX, Zustand       |
+| Server Communication | Fetch API (browser-native)    | React Query, SWR           |
+| Form Handling        | Controlled Components         | Formik, React Hook Form    |
+| Routing              | None (core)                   | react-router               |
+| Styling              | None (core)                   | Emotion, Styled-Components |
+
+## Part 3: JSX—The Heart of React’s Declarative Syntax
+
+JSX is React’s superpower. Let’s demystify it.
+
+### 3.1 JSX Is Syntax Sugar
+
+JSX compiles to `React.createElement()`. For example:
+
+```jsx
+// JSX
+;<header className="App-header">
+  <h1>My Kanban</h1>
+</header>
+
+// Compiled JS
+React.createElement(
+  'header',
+  { className: 'App-header' },
+  React.createElement('h1', null, 'My Kanban')
+)
+```
+
+While you _could_ write `createElement()` directly, JSX’s HTML-like syntax is far more readable.
+
+### 3.2 Declarative vs. Imperative
+
+React uses **declarative programming**—you describe _what_ the UI should look like, not _how_ to build it. Compare:
+
+| Aspect             | Declarative (React)                | Imperative (jQuery)                        |
+| ------------------ | ---------------------------------- | ------------------------------------------ |
+| Real-World Analogy | Ordering a meal (specify _what_)   | Cooking a meal (specify _how_)             |
+| Code Example       | `{ todos.map(t => <TodoItem />) }` | `for (let i=0; i<todos.length; i++) { … }` |
+
+### 3.3 JSX Best Practices
+
+Avoid common pitfalls with these rules:
+
+1. **Naming Conventions**:
+
+   - HTML elements: lowercase (`<div>`, `<button>`).
+   - Custom components: PascalCase (`<KanbanCard>`).
+
+2. **Props & Children**:
+
+   - Props use camelCase (`onSubmit`, `disabled`).
+   - Spread props for shorthand: `<KanbanCard {...props} />`.
+
+3. **Expressions in JSX**:  
+   Wrap JS code in `{}`. Use _expressions_ (not statements):
+
+   ```jsx
+   // Conditional rendering (expression)
+   {
+     showAdd && <KanbanNewCard onSubmit={handleSubmit} />
+   }
+
+   // List rendering (expression)
+   {
+     todoList.map((todo) => <KanbanCard key={todo.id} {...todo} />)
+   }
+   ```
+
+### 3.4 Evolution of React Components
+
+React components have evolved:
+
+- **Legacy**: `React.createClass()` (rarely used today).
+- **Class Components**: `class MyComponent extends React.Component` (still used, but fading).
+- **Function Components**: Modern default, powered by Hooks (React 16.8+):
+
+  ```jsx
+  const KanbanCard = ({ title, status }) => (
+    <div className="card">
+      <div>{title}</div>
+      <div>{status}</div>
+    </div>
+  )
+  ```
+
+## Part 4: Team Collaboration & Engineering in Large-Scale React Projects
+
+Building React apps at scale requires process and tooling.
+
+### 4.1 Team Workflow & Code Organization
+
+Split work **by business feature** (horizontal) and **by architectural layer** (vertical). Example directory structure for a 6-person team:
+
+```bash
+src
+├── components  # Shared UI (Button, Dialog) → handled by 2 devs
+├── context     # Global state (UserContext) → handled by 1 dev
+├── features    # Business modules (kanban, dashboard) → handled by 3 devs
+├── hooks       # Shared logic (useLocation) → handled by 1 dev
+└── services    # API clients (kanbanService) → handled by 1 dev
+```
+
+### 4.2 Engineering Goals for Scale
+
+Large React apps require:
+
+- **Scalability**: Add features/team members without friction.
+- **Efficiency**: Shorten iteration cycles (e.g., CI/CD pipelines).
+- **Consistency**: Enforce code style (ESLint), testing (Jest/RTL), and Git workflows.
+
+### 4.3 Open-Source Project: Oh My Kit
+
+To practice these concepts, we’ve open-sourced _Oh My Kit_—a productivity tool aggregator. Key details:
+
+- **Repo**: Hosted on GitHub ([link](https://github.com/your-username/oh-my-kit)).
+- **Stack**: React + TypeScript + Vite.
+- **Contribution**: Fork the repo, submit PRs, and join our community-driven development.
+
+## Final Thoughts
+
+React’s power lies in its focus: a solid view layer, flexible ecosystem, and embrace of modern JS. By mastering architecture, JSX, and team practices, you’ll build apps that scale—whether you’re solo or in a squad.
+
+Ready to contribute? Head to the _Oh My Kit_ repo and start with a small feature—then watch your skills (and the project) grow.
+
+Stay curious, and happy coding! 🚀
+
+### Additional Resources
+
+- React Docs: [beta.reactjs.org](https://beta.reactjs.org/)
+- TypeScript for React: [typescriptlang.org/docs/handbook/react.html](https://typescriptlang.org/docs/handbook/react.html)
+- Open-Source Best Practices: [opensource.guide](https://opensource.guide/)

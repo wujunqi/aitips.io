@@ -11,9 +11,7 @@ export function Container({
   className?: string
 }) {
   return (
-    <Component
-      className={clsx('mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 xl:px-12', className)}
-    >
+    <Component className={clsx('mx-auto w-full max-w-6xl px-3 sm:px-4 lg:px-6 xl:px-8', className)}>
       {children}
     </Component>
   )

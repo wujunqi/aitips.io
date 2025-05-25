@@ -1,12 +1,12 @@
 export const SITE_METADATA = {
-  title: `技术领航站 | AI、编程与面试全栈资源平台`,
-  author: '是不是很酷',
-  headerTitle: `技术领航站`,
+  title: `Tech Navigator | Career Development Hub for Software Engineers & Tech Professionals`,
+  author: 'Tech Navigator',
+  headerTitle: `Tech Navigator`,
   description:
-    '一站式技术学习平台，深度解析编程语言、算法数据结构、前后端开发、系统架构、AI大数据及产品运营。提供权威面试指南，实用编程教程和前沿技术动态，助力开发者提升技能，顺利通过技术面试。',
+    'Your comprehensive tech career resource featuring expert guides on software engineering, product management, system design, and technical interviews. Explore specialized content on algorithms, frontend/backend development, AI/ML, DevOps, and professional growth strategies to advance your career in tech.',
   keywords:
-    'AI技术, 编程教程, 面试技巧, 算法与数据结构, 后端架构, 前端开发, 产品运营, 计算机基础, 运维技术, 大数据分析, Python, JavaScript, Java, 系统设计, LeetCode, 技术博客, 职业发展, 人工智能, 机器学习, 深度学习, 云计算, DevOps, 微服务, 数据库优化, 前端框架, React, Vue, 全栈开发',
-  language: 'zh-cn',
+    'Technical interviews, System design, Product management, Algorithms, Data structures, Backend architecture, Frontend development, DevOps, Computer science fundamentals, AI, Machine learning, Big data, Software engineering career, Cloud computing, CI/CD, Microservices, React, Flutter, Technical leadership, UX design, Database optimization, High-scale systems',
+  language: 'en-us',
   theme: 'system', // system, dark or light
   siteUrl: 'https://aitips.io',
   siteRepo: 'https://github.com/wujunqi/aitips.io',
@@ -20,7 +20,7 @@ export const SITE_METADATA = {
   // linkedin: 'https://www.linkedin.com/in/hta218',
   // threads: 'https://www.threads.net/hta218_',
   // instagram: 'https://www.instagram.com/hta218_',
-  locale: 'zh-CN',
+  locale: 'en-US',
   stickyNav: true,
   // goodreadsBookshelfUrl: 'https://www.goodreads.com/review/list/179720035-leo-huynh',
   // goodreadsFeedUrl: 'https://www.goodreads.com/review/list_rss/179720035',
@@ -48,7 +48,7 @@ export const SITE_METADATA = {
       theme: 'light',
       darkTheme: 'transparent_dark',
       themeURL: '',
-      lang: 'zh-cn',
+      lang: 'en',
     },
   },
   search: {

@@ -19,6 +19,7 @@ import { sortPosts } from './utils/misc'
 import { remarkCodeTitles } from './utils/remark-code-titles'
 import { remarkExtractFrontmatter } from './utils/remark-extract-frontmatter'
 import { remarkImgToJsx } from './utils/remark-img-to-jsx'
+import { remarkMermaidPlugin } from './utils/remark-mermaid'
 import { extractTocHeadings } from './utils/remark-toc-headings'
 
 let root = process.cwd()
@@ -95,6 +96,7 @@ export let Blog = defineDocumentType(() => ({
     date: { type: 'date', required: true },
     tags: { type: 'list', of: { type: 'string' }, default: [] },
     categories: { type: 'string' },
+    series: { type: 'string' },
     lastmod: { type: 'date' },
     draft: { type: 'boolean' },
     summary: { type: 'string' },
@@ -189,6 +191,7 @@ export default makeSource({
       remarkMath,
       remarkImgToJsx,
       remarkAlert,
+      remarkMermaidPlugin,
     ],
     rehypePlugins: [
       rehypeSlug,

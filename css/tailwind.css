@@ -2,6 +2,51 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer base {
+  html {
+    @apply scroll-smooth;
+  }
+
+  body {
+    @apply text-gray-700 antialiased dark:text-gray-300;
+    letter-spacing: -0.015em;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    @apply font-semibold text-gray-900 dark:text-white;
+    letter-spacing: -0.025em;
+    line-height: 1.4;
+  }
+
+  h1 {
+    @apply text-3xl font-bold md:text-4xl;
+  }
+
+  h2 {
+    @apply text-2xl md:text-3xl;
+  }
+
+  h3 {
+    @apply text-xl md:text-2xl;
+  }
+
+  p {
+    @apply leading-relaxed;
+  }
+
+  a {
+    @apply text-gray-700 transition-colors hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200;
+    text-underline-offset: 3px;
+    text-decoration-thickness: 1px;
+  }
+}
+
 .task-list-item::before {
   @apply hidden;
 }
@@ -45,7 +90,7 @@ input:-webkit-autofill:focus {
 
 .content-header-link {
   opacity: 0;
-  margin-left: -24px;
+  margin-left: -20px;
   padding-right: 4px;
 }
 
@@ -70,4 +115,354 @@ samp {
 body,
 html {
   font-family: var(--font-fallback);
+  letter-spacing: -0.015em;
+}
+
+/* ===============================
+   Mermaid 图表优化样式
+   =============================== */
+
+/* Mermaid 容器基础样式 */
+.mermaid-container {
+  @apply relative mx-auto my-6 w-full;
+  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  padding: 20px;
+  box-shadow:
+    0 4px 6px -1px rgba(0, 0, 0, 0.1),
+    0 2px 4px -1px rgba(0, 0, 0, 0.06);
+  transition: all 0.3s ease;
+  min-height: 300px; /* 设置最小高度确保内容可见 */
+  height: auto;
+  overflow: visible;
+  /* 确保容器能够自适应内容 */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.dark .mermaid-container {
+  background: linear-gradient(135deg, #1e293b 0%, #334155 100%);
+  border-color: #475569;
+  box-shadow:
+    0 4px 6px -1px rgba(0, 0, 0, 0.3),
+    0 2px 4px -1px rgba(0, 0, 0, 0.2);
+}
+
+.mermaid-container:hover {
+  box-shadow:
+    0 10px 15px -3px rgba(0, 0, 0, 0.1),
+    0 4px 6px -2px rgba(0, 0, 0, 0.05);
+  transform: translateY(-1px);
+}
+
+.dark .mermaid-container:hover {
+  box-shadow:
+    0 10px 15px -3px rgba(0, 0, 0, 0.4),
+    0 4px 6px -2px rgba(0, 0, 0, 0.3);
+}
+
+/* Mermaid SVG 全局样式 */
+.mermaid-container svg {
+  max-width: 100% !important;
+  width: 100% !important;
+  height: auto !important;
+  margin: 0 auto !important;
+  display: block !important;
+  font-family:
+    'Inter',
+    'SF Pro Display',
+    'PingFang SC',
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif !important;
+  overflow: visible !important;
+  min-height: fit-content !important;
+  /* 确保SVG内容不被裁剪 */
+  clip-path: none !important;
+  mask: none !important;
+}
+
+/* 简化节点布局 */
+.mermaid-container svg .node {
+  position: relative !important;
+}
+
+/* 确保所有SVG文本元素都可见 */
+.mermaid-container svg text,
+.mermaid-container svg tspan,
+.mermaid-container svg foreignObject {
+  overflow: visible !important;
+  clip-path: none !important;
+}
+
+/* 流程图节点美化 */
+.mermaid-container .node rect,
+.mermaid-container .node circle,
+.mermaid-container .node ellipse,
+.mermaid-container .node polygon,
+.mermaid-container .node path {
+  fill: #ffffff !important;
+  stroke: #3b82f6 !important;
+  stroke-width: 2px !important;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.1)) !important;
+  transition: all 0.3s ease !important;
+}
+
+.dark .mermaid-container .node rect,
+.dark .mermaid-container .node circle,
+.dark .mermaid-container .node ellipse,
+.dark .mermaid-container .node polygon,
+.dark .mermaid-container .node path {
+  fill: #1e293b !important;
+  stroke: #60a5fa !important;
+}
+
+/* 节点悬停效果 */
+.mermaid-container .node:hover rect,
+.mermaid-container .node:hover circle,
+.mermaid-container .node:hover ellipse,
+.mermaid-container .node:hover polygon,
+.mermaid-container .node:hover path {
+  fill: #f0f9ff !important;
+  stroke: #2563eb !important;
+  stroke-width: 2.5px !important;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.15)) !important;
+}
+
+.dark .mermaid-container .node:hover rect,
+.dark .mermaid-container .node:hover circle,
+.dark .mermaid-container .node:hover ellipse,
+.dark .mermaid-container .node:hover polygon,
+.dark .mermaid-container .node:hover path {
+  fill: #0f172a !important;
+  stroke: #3b82f6 !important;
+}
+
+/* 节点文本样式 - 简化居中方案 */
+.mermaid-container .node .label {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  height: 100% !important;
+  text-align: center !important;
+}
+
+.mermaid-container .node .label div {
+  color: #1f2937 !important;
+  fill: #1f2937 !important;
+  font-weight: 500 !important;
+  font-size: 14px !important;
+  text-align: center !important;
+  line-height: 1.4 !important;
+  word-break: break-word !important;
+  text-shadow: none !important;
+  margin: 0 !important;
+  padding: 2px 4px !important;
+  width: auto !important;
+  height: auto !important;
+  max-width: 95% !important;
+  overflow: visible !important;
+  white-space: nowrap !important;
+}
+
+.mermaid-container .node .label span {
+  color: inherit !important;
+  fill: inherit !important;
+  text-align: center !important;
+}
+
+/* 深色模式文本样式 */
+.dark .mermaid-container .node .label div {
+  color: #f1f5f9 !important;
+  fill: #f1f5f9 !important;
+}
+
+.dark .mermaid-container .node .label span {
+  color: #f1f5f9 !important;
+  fill: #f1f5f9 !important;
+}
+
+/* 长文本特殊处理 */
+.mermaid-container .node .label div[data-long-text='true'] {
+  white-space: normal !important;
+  word-break: break-word !important;
+  max-width: 90% !important;
+  line-height: 1.3 !important;
+}
+
+/* 连接线样式 */
+.mermaid-container .edgePath path {
+  stroke: #6b7280 !important;
+  stroke-width: 2px !important;
+  fill: none !important;
+  stroke-dasharray: none !important;
+  transition: all 0.3s ease !important;
+}
+
+.dark .mermaid-container .edgePath path {
+  stroke: #9ca3af !important;
+}
+
+.mermaid-container .edgePath:hover path {
+  stroke: #3b82f6 !important;
+  stroke-width: 2.5px !important;
+}
+
+/* 箭头样式 */
+.mermaid-container .arrowheadPath {
+  fill: #6b7280 !important;
+  stroke: #6b7280 !important;
+  transition: all 0.3s ease !important;
+}
+
+.dark .mermaid-container .arrowheadPath {
+  fill: #9ca3af !important;
+  stroke: #9ca3af !important;
+}
+
+.mermaid-container .edgePath:hover .arrowheadPath {
+  fill: #3b82f6 !important;
+  stroke: #3b82f6 !important;
+}
+
+/* 边缘标签样式 */
+.mermaid-container .edgeLabel {
+  background: rgba(255, 255, 255, 0.95) !important;
+  border-radius: 6px !important;
+  padding: 4px 8px !important;
+  border: 1px solid #e5e7eb !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: #374151 !important;
+  backdrop-filter: blur(4px) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1) !important;
+}
+
+.dark .mermaid-container .edgeLabel {
+  background: rgba(30, 41, 59, 0.95) !important;
+  border-color: #475569 !important;
+  color: #e2e8f0 !important;
+}
+
+/* 子图/集群样式 */
+.mermaid-container .cluster rect {
+  fill: rgba(245, 245, 245, 0.6) !important;
+  stroke: #d1d5db !important;
+  stroke-width: 1px !important;
+  stroke-dasharray: 5, 5 !important;
+  border-radius: 8px !important;
+}
+
+.dark .mermaid-container .cluster rect {
+  fill: rgba(30, 41, 59, 0.6) !important;
+  stroke: #475569 !important;
+}
+
+/* 集群标题样式 */
+.mermaid-container .cluster .label {
+  font-weight: 600 !important;
+  font-size: 15px !important;
+  color: #374151 !important;
+  fill: #374151 !important;
+}
+
+.dark .mermaid-container .cluster .label {
+  color: #e2e8f0 !important;
+  fill: #e2e8f0 !important;
+}
+
+/* 决策节点特殊样式 */
+.mermaid-container .node[id*='decision'] rect,
+.mermaid-container .node[id*='condition'] rect,
+.mermaid-container .node polygon {
+  fill: #fef3c7 !important;
+  stroke: #f59e0b !important;
+}
+
+.dark .mermaid-container .node[id*='decision'] rect,
+.dark .mermaid-container .node[id*='condition'] rect,
+.dark .mermaid-container .node polygon {
+  fill: #451a03 !important;
+  stroke: #f59e0b !important;
+}
+
+/* 开始/结束节点样式 */
+.mermaid-container .node[id*='start'] rect,
+.mermaid-container .node[id*='end'] rect,
+.mermaid-container .node circle,
+.mermaid-container .node ellipse {
+  fill: #dcfce7 !important;
+  stroke: #16a34a !important;
+}
+
+.dark .mermaid-container .node[id*='start'] rect,
+.dark .mermaid-container .node[id*='end'] rect,
+.dark .mermaid-container .node circle,
+.dark .mermaid-container .node ellipse {
+  fill: #052e16 !important;
+  stroke: #16a34a !important;
+}
+
+/* 错误/警告节点样式 */
+.mermaid-container .node[id*='error'] rect,
+.mermaid-container .node[id*='warning'] rect,
+.mermaid-container .node[id*='danger'] rect {
+  fill: #fee2e2 !important;
+  stroke: #dc2626 !important;
+}
+
+.dark .mermaid-container .node[id*='error'] rect,
+.dark .mermaid-container .node[id*='warning'] rect,
+.dark .mermaid-container .node[id*='danger'] rect {
+  fill: #450a0a !important;
+  stroke: #dc2626 !important;
+}
+
+/* 响应式处理 */
+@media (max-width: 768px) {
+  .mermaid-container {
+    @apply mx-2 p-3;
+  }
+
+  .mermaid-container .node .label,
+  .mermaid-container .node .label div,
+  .mermaid-container .node .label span {
+    font-size: 12px !important;
+  }
+
+  .mermaid-container .edgeLabel {
+    font-size: 11px !important;
+    padding: 2px 6px !important;
+  }
+}
+
+/* 加载状态样式 */
+.mermaid-placeholder {
+  @apply relative mx-auto my-6 w-full;
+  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  padding: 20px;
+  min-height: 200px;
+}
+
+.dark .mermaid-placeholder {
+  background: linear-gradient(135deg, #1e293b 0%, #334155 100%);
+  border-color: #475569;
+}
+
+/* 错误状态样式优化 */
+.mermaid-container .error-container {
+  @apply rounded-lg border p-4;
+  background: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%);
+  border-color: #fca5a5;
+}
+
+.dark .mermaid-container .error-container {
+  background: linear-gradient(135deg, #450a0a 0%, #7f1d1d 100%);
+  border-color: #dc2626;
 }

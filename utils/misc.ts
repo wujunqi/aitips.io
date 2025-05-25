@@ -83,3 +83,11 @@ function dateSortDesc(a: string, b: string) {
   if (a < b) return 1
   return 0
 }
+
+export function getSeriesPosts(allBlogs, seriesName) {
+  if (!seriesName) return []
+
+  return allBlogs
+    .filter((post) => post.series && post.series.toLowerCase() === seriesName.toLowerCase())
+    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+}

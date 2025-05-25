@@ -1,0 +1,545 @@
+---
+title: 'Building a MiniSpring: From IoC Foundations to Automated AOP Proxies'
+date: '2024-09-30'
+tags: ['Spring', 'Java', 'IoC', 'AOP', 'BeanFactory']
+series: 'MiniSpring Deep Dive'
+categories: 'backend'
+summary: 'Learn how to build a simplified Spring framework (MiniSpring) by implementing core features like IoC, singleton beans, dependency injection, and AOP with automatic proxy creation. Understand Spring’s design principles through hands-on coding.'
+images: ['/static/images/banners/spring-mini.png']
+authors: ['default']
+---
+
+# Building a MiniSpring: From IoC Foundations to Automated AOP Proxies
+
+Spring Framework’s complexity can be daunting for newcomers. By building a _MiniSpring_—a simplified version of Spring’s core—we demystify concepts like **Inversion of Control (IoC)**, **Dependency Injection (DI)**, and **Aspect-Oriented Programming (AOP)**. This guide walks through implementing these features step by step, mirroring Spring’s design while keeping code approachable.
+
+## Part 1: Core IoC Container
+
+At the heart of Spring is the **IoC container**, which manages object lifecycles and decouples application code from object creation. Let’s start with the basics.
+
+### 1.1 `BeanDefinition`: Metadata for Beans
+
+A `BeanDefinition` encapsulates a bean’s configuration (e.g., class name, dependencies). Here’s a simplified implementation:
+
+```java
+public class BeanDefinition {
+    private String id;
+    private String className;
+
+    public BeanDefinition(String id, String className) {
+        this.id = id;
+        this.className = className;
+    }
+
+    // Getters/Setters omitted for brevity
+}
+```
+
+### 1.2 `ClassPathXmlApplicationContext`: Loading Beans from XML
+
+To load beans defined in `beans.xml`, we create `ClassPathXmlApplicationContext`—a class that parses XML, creates `BeanDefinition`s, and instantiates beans.
+
+#### Key Components:
+
+- **XML Parsing**: Uses DOM4J to read `<bean>` tags.
+- **Bean Instantiation**: Leverages reflection to create instances from `className`.
+- **Singleton Storage**: A `Map` holds initialized beans for reuse.
+
+```java
+public class ClassPathXmlApplicationContext {
+    private List<BeanDefinition> beanDefinitions = new ArrayList<>();
+    private Map<String, Object> singletons = new HashMap<>();
+
+    public ClassPathXmlApplicationContext(String fileName) {
+        readXml(fileName);
+        instanceBeans();
+    }
+
+    private void readXml(String fileName) {
+        SAXReader saxReader = new SAXReader();
+        try {
+            URL xmlPath = this.getClass().getClassLoader().getResource(fileName);
+            Document document = saxReader.read(xmlPath);
+            Element root = document.getRootElement();
+            for (Element beanElem : (List<Element>) root.elements("bean")) {
+                String id = beanElem.attributeValue("id");
+                String className = beanElem.attributeValue("class");
+                beanDefinitions.add(new BeanDefinition(id, className));
+            }
+        } catch (Exception e) {
+            // Simplified error handling for demonstration
+        }
+    }
+
+    private void instanceBeans() {
+        for (BeanDefinition bd : beanDefinitions) {
+            try {
+                Object bean = Class.forName(bd.getClassName()).newInstance();
+                singletons.put(bd.getId(), bean);
+            } catch (Exception e) {
+                // Simplified error handling for demonstration
+            }
+        }
+    }
+
+    public Object getBean(String beanName) {
+        return singletons.get(beanName);
+    }
+}
+```
+
+### 1.3 Decoupling: `BeanFactory` & Resource Abstraction
+
+To follow the _single responsibility principle_, we split concerns:
+
+- `BeanFactory`: Manages bean lifecycle (core container).
+- `Resource`: Abstracts data sources (e.g., XML, databases).
+- `XmlBeanDefinitionReader`: Loads `BeanDefinition`s from `Resource`.
+
+#### `BeanFactory` Interface:
+
+```java
+public interface BeanFactory {
+    Object getBean(String beanName) throws BeansException;
+    void registerBeanDefinition(BeanDefinition beanDefinition);
+}
+```
+
+#### `SimpleBeanFactory` Implementation:
+
+```java
+public class SimpleBeanFactory implements BeanFactory {
+    private List<BeanDefinition> beanDefinitions = new ArrayList<>();
+    private Map<String, Object> singletons = new HashMap<>();
+
+    @Override
+    public Object getBean(String beanName) throws BeansException {
+        Object bean = singletons.get(beanName);
+        if (bean == null) {
+            BeanDefinition bd = findBeanDefinition(beanName);
+            bean = Class.forName(bd.getClassName()).newInstance();
+            singletons.put(bd.getId(), bean);
+        }
+        return bean;
+    }
+
+    @Override
+    public void registerBeanDefinition(BeanDefinition beanDefinition) {
+        beanDefinitions.add(beanDefinition);
+    }
+
+    private BeanDefinition findBeanDefinition(String beanName) {
+        return beanDefinitions.stream()
+            .filter(bd -> bd.getId().equals(beanName))
+            .findFirst()
+            .orElseThrow(() -> new BeansException("Bean not found: " + beanName));
+    }
+}
+```
+
+#### `ClassPathXmlResource` (Resource Implementation):
+
+```java
+public class ClassPathXmlResource implements Resource {
+    private Document document;
+    private Element root;
+    private Iterator<Element> beanIterator;
+
+    public ClassPathXmlResource(String fileName) {
+        SAXReader saxReader = new SAXReader();
+        try {
+            URL xmlPath = this.getClass().getClassLoader().getResource(fileName);
+            document = saxReader.read(xmlPath);
+            root = document.getRootElement();
+            beanIterator = root.elementIterator("bean");
+        } catch (Exception e) {
+            // Simplified error handling for demonstration
+        }
+    }
+
+    @Override
+    public boolean hasNext() {
+        return beanIterator.hasNext();
+    }
+
+    @Override
+    public Object next() {
+        return beanIterator.next();
+    }
+}
+```
+
+#### `XmlBeanDefinitionReader`:
+
+```java
+public class XmlBeanDefinitionReader {
+    private BeanFactory beanFactory;
+
+    public XmlBeanDefinitionReader(BeanFactory beanFactory) {
+        this.beanFactory = beanFactory;
+    }
+
+    public void loadBeanDefinitions(Resource resource) {
+        while (resource.hasNext()) {
+            Element beanElem = (Element) resource.next();
+            String id = beanElem.attributeValue("id");
+            String className = beanElem.attributeValue("class");
+            BeanDefinition bd = new BeanDefinition(id, className);
+            beanFactory.registerBeanDefinition(bd);
+        }
+    }
+}
+```
+
+Now, `ClassPathXmlApplicationContext` delegates to these components:
+
+```java
+public class ClassPathXmlApplicationContext implements BeanFactory {
+    private BeanFactory beanFactory;
+
+    public ClassPathXmlApplicationContext(String fileName) {
+        Resource resource = new ClassPathXmlResource(fileName);
+        beanFactory = new SimpleBeanFactory();
+        XmlBeanDefinitionReader reader = new XmlBeanDefinitionReader(beanFactory);
+        reader.loadBeanDefinitions(resource);
+    }
+
+    @Override
+    public Object getBean(String beanName) throws BeansException {
+        return beanFactory.getBean(beanName);
+    }
+
+    @Override
+    public void registerBeanDefinition(BeanDefinition beanDefinition) {
+        beanFactory.registerBeanDefinition(beanDefinition);
+    }
+}
+```
+
+### IoC Initialization Flow (Mermaid)
+
+```mermaid
+flowchart LR
+    A[ClassPathXmlApplicationContext] --> B[ClassPathXmlResource<br>Load XML]
+    B --> C[XmlBeanDefinitionReader<br>Parse <bean> to BeanDefinition]
+    C --> D[SimpleBeanFactory<br>Register BeanDefinition]
+    D --> E[SimpleBeanFactory<br>Instantiate Bean (Reflection)]
+    E --> F[Store in Singleton Map]
+```
+
+## Part 2: Singleton Beans & Event-Driven Architecture
+
+Spring defaults to **singleton beans** (one instance per container). We also add event handling for extensibility.
+
+### 2.1 Singleton Bean Management
+
+The `SingletonBeanRegistry` interface defines singleton operations:
+
+```java
+public interface SingletonBeanRegistry {
+    void registerSingleton(String beanName, Object bean);
+    Object getSingleton(String beanName);
+    boolean containsSingleton(String beanName);
+    String[] getSingletonNames();
+}
+```
+
+#### `DefaultSingletonBeanRegistry` (Thread-Safe Implementation):
+
+```java
+public class DefaultSingletonBeanRegistry implements SingletonBeanRegistry {
+    private Map<String, Object> singletons = new ConcurrentHashMap<>();
+    private List<String> beanNames = new ArrayList<>();
+
+    @Override
+    public void registerSingleton(String beanName, Object bean) {
+        synchronized (singletons) {
+            singletons.put(beanName, bean);
+            beanNames.add(beanName);
+        }
+    }
+
+    @Override
+    public Object getSingleton(String beanName) {
+        return singletons.get(beanName);
+    }
+
+    // Other methods omitted for brevity
+}
+```
+
+Update `SimpleBeanFactory` to extend `DefaultSingletonBeanRegistry`:
+
+```java
+public class SimpleBeanFactory extends DefaultSingletonBeanRegistry implements BeanFactory {
+    private Map<String, BeanDefinition> beanDefinitions = new ConcurrentHashMap<>();
+
+    @Override
+    public Object getBean(String beanName) throws BeansException {
+        Object bean = getSingleton(beanName);
+        if (bean == null) {
+            BeanDefinition bd = beanDefinitions.get(beanName);
+            bean = Class.forName(bd.getClassName()).newInstance();
+            registerSingleton(beanName, bean);
+        }
+        return bean;
+    }
+
+    @Override
+    public void registerBeanDefinition(BeanDefinition bd) {
+        beanDefinitions.put(bd.getId(), bd);
+    }
+}
+```
+
+### 2.2 Event Publishing
+
+Events decouple components. Define `ApplicationEvent` (extends `EventObject`) and `ApplicationEventPublisher`:
+
+```java
+public class ApplicationEvent extends EventObject {
+    public ApplicationEvent(Object source) {
+        super(source);
+    }
+}
+
+public interface ApplicationEventPublisher {
+    void publishEvent(ApplicationEvent event);
+}
+```
+
+### 2.3 Enhanced `BeanDefinition`
+
+Add properties like `scope`, `lazyInit`, and `initMethodName` to `BeanDefinition`:
+
+```java
+public class BeanDefinition {
+    public static final String SCOPE_SINGLETON = "singleton";
+    public static final String SCOPE_PROTOTYPE = "prototype";
+
+    private String id;
+    private String className;
+    private String scope = SCOPE_SINGLETON;
+    private boolean lazyInit = false;
+    private String initMethodName;
+    private ArgumentValues constructorArgs; // For constructor injection
+    private PropertyValues propertyValues;   // For setter injection
+
+    // Getters/Setters omitted for brevity
+}
+```
+
+### BeanDefinition Structure (Mermaid Mindmap)
+
+```mermaid
+mindmap
+    root((BeanDefinition))
+        Core Properties
+            id
+            className
+        Scope
+            singleton
+            prototype
+        Lifecycle
+            lazyInit
+            initMethodName
+        Injection
+            constructorArgs
+            propertyValues
+```
+
+## Part 3: Dependency Injection (DI)
+
+DI injects dependencies into beans. We implement **constructor injection** and **setter injection**.
+
+### 3.1 Constructor Injection with `ArgumentValue`
+
+`ArgumentValue` encapsulates constructor parameters:
+
+```java
+public class ArgumentValue {
+    private Object value;
+    private String type;
+    private String name;
+
+    public ArgumentValue(Object value, String type) {
+        this.value = value;
+        this.type = type;
+    }
+
+    public ArgumentValue(Object value, String type, String name) {
+        this.value = value;
+        this.type = type;
+        this.name = name;
+    }
+}
+```
+
+`ArgumentValues` manages multiple `ArgumentValue`s:
+
+```java
+public class ArgumentValues {
+    private List<ArgumentValue> args = new ArrayList<>();
+
+    public void addArgument(ArgumentValue arg) {
+        args.add(arg);
+    }
+
+    public ArgumentValue getArgument(int index) {
+        return args.get(index);
+    }
+}
+```
+
+### 3.2 Setter Injection with `PropertyValue`
+
+`PropertyValue` encapsulates setter properties:
+
+```java
+public class PropertyValue {
+    private String name;
+    private Object value;
+
+    public PropertyValue(String name, Object value) {
+        this.name = name;
+        this.value = value;
+    }
+}
+```
+
+`PropertyValues` manages multiple `PropertyValue`s:
+
+```java
+public class PropertyValues {
+    private List<PropertyValue> props = new ArrayList<>();
+
+    public void addProperty(PropertyValue prop) {
+        props.add(prop);
+    }
+
+    public PropertyValue getProperty(String name) {
+        return props.stream()
+            .filter(p -> p.getName().equals(name))
+            .findFirst()
+            .orElse(null);
+    }
+}
+```
+
+### 3.3 Configuring Injection in XML
+
+For a bean `AServiceImpl` with a constructor `AServiceImpl(String name, int level)` and setter `setProperty1(String value)`:
+
+```xml
+<bean id="aservice" class="com.minis.test.AServiceImpl">
+    <!-- Constructor injection -->
+    <constructor-arg type="String" name="name" value="abc"/>
+    <constructor-arg type="int" name="level" value="3"/>
+    <!-- Setter injection -->
+    <property name="property1" value="Hello World!"/>
+</bean>
+```
+
+Parsing these tags requires extending `XmlBeanDefinitionReader` to populate `constructorArgs` and `propertyValues` in `BeanDefinition`.
+
+## Part 4: AOP with Automatic Proxy Creation
+
+AOP adds cross-cutting concerns (e.g., logging, security) without modifying business code. We automate proxy creation for beans matching a pattern.
+
+### 4.1 The Problem: Manual Proxy Configuration
+
+Initially, proxies required manual `ProxyFactoryBean` configuration per bean:
+
+```xml
+<bean id="actionProxy" class="com.minis.aop.ProxyFactoryBean">
+    <property name="target" ref="realAction"/>
+    <property name="interceptorName" value="advisor"/>
+</bean>
+```
+
+This is unsustainable for hundreds of beans.
+
+### 4.2 `BeanPostProcessor`: Automatic Proxying
+
+`BeanPostProcessor` modifies beans _after_ instantiation. We create `BeanNameAutoProxyCreator` to generate proxies for beans matching a name pattern (e.g., `action*`).
+
+#### `BeanNameAutoProxyCreator` Implementation:
+
+```java
+public class BeanNameAutoProxyCreator implements BeanPostProcessor {
+    private String pattern;
+    private String interceptorName;
+    private AopProxyFactory aopProxyFactory = new DefaultAopProxyFactory();
+
+    @Override
+    public Object postProcessBeforeInitialization(Object bean, String beanName) {
+        if (PatternMatchUtils.simpleMatch(pattern, beanName)) {
+            ProxyFactoryBean proxyFactory = new ProxyFactoryBean();
+            proxyFactory.setTarget(bean);
+            proxyFactory.setInterceptorName(interceptorName);
+            return proxyFactory.getProxy(); // Generates the proxy
+        }
+        return bean;
+    }
+
+    // Getters/Setters omitted for brevity
+}
+```
+
+#### Pattern Matching with `PatternMatchUtils`:
+
+`PatternMatchUtils.simpleMatch("action*", "action1")` matches beans like `action1`, `action2`.
+
+### 4.3 Configuring Automatic Proxies
+
+In `beans.xml`, define `BeanNameAutoProxyCreator` with a pattern:
+
+```xml
+<bean id="autoProxyCreator" class="com.minis.aop.autoproxy.BeanNameAutoProxyCreator">
+    <property name="pattern" value="action*"/>
+    <property name="interceptorName" value="advisor"/>
+</bean>
+
+<bean id="advisor" class="com.minis.aop.NameMatchMethodPointcutAdvisor">
+    <property name="advice" ref="beforeAdvice"/>
+    <property name="mappedName" value="do*"/> <!-- Matches methods like doAction() -->
+</bean>
+
+<bean id="beforeAdvice" class="com.minis.aop.MyBeforeAdvice"/>
+```
+
+### 4.4 Testing AOP
+
+For beans `action1` and `action2` (matching `action*`), methods like `doAction()` (matching `do*`) will automatically have advice applied:
+
+```java
+@Autowired
+IAction action1; // Proxy with advice
+
+action1.doAction(); // Advice runs before/after this method
+```
+
+### AOP Proxy Flow (Mermaid)
+
+```mermaid
+flowchart TB
+    A[Bean Instantiation] --> B[BeanPostProcessor (BeanNameAutoProxyCreator)]
+    B --> C{Bean Name Matches Pattern?}
+    C -->|Yes| D[Create ProxyFactoryBean]
+    D --> E[Apply Advisor (Before/After Advice)]
+    E --> F[Return Proxy]
+    C -->|No| G[Return Original Bean]
+```
+
+## Conclusion
+
+By building MiniSpring, we’ve demystified Spring’s core:
+
+- **IoC/DI**: Decouple object creation from usage.
+- **Singletons**: Efficiently share bean instances.
+- **Events**: Decouple cross-cutting logic.
+- **AOP**: Add behavior to beans without modifying code.
+
+All code is available on GitHub: [MiniSpring Repository](https://github.com/YaleGuo/minis). Use this as a springboard (pun intended) to explore Spring’s full-featured implementations!
+
+Remember, Spring’s power lies in its modular design. By recreating its core, you gain intuition for how frameworks manage complexity—knowledge that scales to any large-scale

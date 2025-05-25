@@ -44,6 +44,10 @@ module.exports = {
           '50%': { transform: 'scale(1.18)' },
           '100%': { transform: 'scale(1)' },
         },
+        float: {
+          '0%, 100%': { transform: 'translateY(0)' },
+          '50%': { transform: 'translateY(-10px)' },
+        },
       },
       animation: {
         wiggle: 'wiggle 7s linear infinite',
@@ -52,6 +56,7 @@ module.exports = {
         'music-bar-3': 'music-bar-3 .8s linear infinite',
         'music-bar-4': 'music-bar-4 .8s linear infinite',
         'scale-up': 'scale-up 150ms ease-in-out forwards',
+        float: 'float 3s ease-in-out infinite',
       },
       boxShadow: {
         demure: 'rgba(0, 0, 0, 0.3) 0 35px 60px -15px',
@@ -72,9 +77,31 @@ module.exports = {
         14: '3.5rem',
       },
       fontFamily: {
-        sans: ['var(--font-nunito)', ...fontFamily.sans],
+        sans: [
+          'Inter',
+          'ui-sans-serif',
+          'system-ui',
+          '-apple-system',
+          'BlinkMacSystemFont',
+          'Segoe UI',
+          'Roboto',
+          'Helvetica Neue',
+          'Arial',
+          'Noto Sans',
+          'sans-serif',
+        ],
         greeting: ['var(--font-playpen-sans)'],
-        mono: ['var(--code-font-fallback)'],
+        mono: [
+          'JetBrains Mono',
+          'ui-monospace',
+          'SFMono-Regular',
+          'Menlo',
+          'Monaco',
+          'Consolas',
+          'Liberation Mono',
+          'Courier New',
+          'monospace',
+        ],
         cjk: [
           'Source Han Sans SC',
           'Noto Sans SC',
@@ -85,14 +112,14 @@ module.exports = {
         ],
       },
       colors: {
-        primary: colors.indigo,
-        dark: '#1f1f1f',
+        primary: colors.gray,
+        dark: '#1a1a1a',
         spotify: '#1DB954',
         goodreads: '#372213',
         facebook: '#1877f2',
         twitter: '#0f1419',
         linkedin: '#0077B5',
-        'solarized-light': '#fdfaf6',
+        'solarized-light': '#fdf6e3',
         'github-dark-dimmed': '#22272e',
         'code-block': '#36313d',
       },
@@ -115,122 +142,50 @@ module.exports = {
       typography: ({ theme }) => ({
         DEFAULT: {
           css: {
+            maxWidth: '65ch',
+            color: theme('colors.gray.700'),
+            lineHeight: 1.75,
+            '--tw-prose-headings': theme('colors.gray.900'),
+            '--tw-prose-body': theme('colors.gray.700'),
             a: {
-              color: theme('colors.primary.500'),
-              'text-underline-offset': '4px',
+              color: theme('colors.gray.700'),
+              'text-underline-offset': '3px',
+              'text-decoration-thickness': '1px',
               '&:hover': {
-                color: `${theme('colors.primary.600')}`,
+                color: `${theme('colors.gray.900')}`,
               },
-              code: { color: theme('colors.primary.400') },
+              code: { color: theme('colors.gray.700') },
             },
             'h1,h2,h3,h4,h5,h6': {
-              scrollMarginTop: '6rem',
+              fontWeight: '600',
+              letterSpacing: '-0.025em',
+              lineHeight: 1.4,
             },
-            'h1,h2': {
+            h1: {
               fontWeight: '700',
-              letterSpacing: theme('letterSpacing.tight'),
+              fontSize: '2.25rem',
+            },
+            h2: {
+              fontWeight: '600',
+              fontSize: '1.75rem',
             },
             h3: {
-              fontWeight: '600',
+              fontSize: '1.375rem',
             },
-            '.remark-code-title': {
-              '+ figure': {
-                '> div': {
-                  borderTop: 0,
-                  borderTopLeftRadius: 0,
-                  borderTopRightRadius: 0,
-                },
-                '.copy-code': {
-                  display: 'none',
-                },
-              },
+            h4: {
+              fontSize: '1.25rem',
             },
-            figure: {
-              marginTop: 0,
-            },
-            pre: {
-              margin: 0,
-              code: {
-                fontWeight: '500',
-                span: {
-                  color: 'var(--shiki-light, inherit)',
-                  fontStyle: 'var(--shiki-light-font-style, inherit)',
-                  fontWeight: 'var(--shiki-light-font-weight, inherit)',
-                  textDecoration: 'var(--shiki-light-text-decoration, inherit)',
-                },
-              },
-            },
-            '[data-line]': {
-              marginLeft: '-1.5rem',
-              paddingLeft: '1rem',
-            },
-            '[data-line-numbers]': {
-              counterReset: 'line',
-              '[data-line]::before': {
-                counterIncrement: 'line',
-                content: 'counter(line)',
-                display: 'inline-block',
-                width: '0.75rem',
-                marginRight: '2rem',
-                textAlign: 'right',
-                color: '#657B83',
-              },
-            },
-            '[data-line-numbers-max-digits="2"]': {
-              '[data-line]::before': {
-                width: '1.25rem',
-              },
-            },
-            '[data-line-numbers-max-digits="3"]': {
-              '[data-line]::before': {
-                width: '1.75rem',
-              },
-            },
-            '[data-line-numbers-max-digits="4"]': {
-              '[data-line]::before': {
-                width: '2.25rem',
-              },
-            },
-            '[data-highlighted-line]': {
-              backgroundColor: '#fbf0ea',
-              borderLeft: '4px solid theme(colors.gray.400)',
-              paddingLeft: '.75rem',
-            },
-            '[data-highlighted-chars]': {
-              boxShadow: '0 0 0 4px rgb(82 82 91 / 0.5)',
-              borderRadius: '0.25rem',
-              backgroundColor: 'theme(colors.zinc.600)',
-            },
-            '[data-chars-id]': {
-              boxShadow: 'none',
-              padding: '.25rem',
-              borderBottom: '2px solid theme(colors.gray.800)',
+            'p, li': {
+              marginTop: '0.75rem',
+              marginBottom: '0.75rem',
             },
             code: {
-              color: theme('colors.indigo.500'),
               fontWeight: '500',
-            },
-            '.image-container': {
-              width: 'fit-content',
-              marginLeft: 'auto',
-              marginRight: 'auto',
-              borderRadius: '0.5rem',
-              img: {
-                marginTop: 0,
-                marginBottom: 0,
-              },
-            },
-            '.markdown-alert': {
-              'p.markdown-alert-title': {
-                fontSize: '1.125rem',
-                fontWeight: '700',
-                marginBottom: '0',
-                marginTop: '0.5rem',
-                svg: {
-                  width: '20px',
-                  height: '20px',
-                },
-              },
+              borderRadius: '0.375rem',
+              padding: '0.25rem 0.5rem',
+              backgroundColor: theme('colors.gray.100'),
+              color: theme('colors.gray.700'),
+              fontSize: '0.875rem',
             },
           },
         },
@@ -250,33 +205,19 @@ module.exports = {
         },
         invert: {
           css: {
+            color: theme('colors.gray.300'),
+            '--tw-prose-headings': theme('colors.gray.100'),
+            '--tw-prose-body': theme('colors.gray.300'),
             a: {
-              color: theme('colors.primary.400'),
+              color: theme('colors.gray.400'),
               '&:hover': {
-                color: `${theme('colors.primary.400')}`,
+                color: `${theme('colors.gray.300')}`,
               },
-              code: { color: theme('colors.primary.400') },
-            },
-            pre: {
-              code: {
-                span: {
-                  color: 'var(--shiki-dark, inherit)',
-                  fontStyle: 'var(--shiki-dark-font-style, inherit)',
-                  fontWeight: 'var(--shiki-dark-font-weight, inherit)',
-                  textDecoration: 'var(--shiki-dark-text-decoration, inherit)',
-                },
-              },
-            },
-            '[data-highlighted-line]': {
-              backgroundColor: '#37415180',
-              borderLeft: '4px solid theme(colors.gray.500)',
-              paddingLeft: '.75rem',
+              code: { color: theme('colors.gray.400') },
             },
             code: {
-              color: theme('colors.primary.400'),
-            },
-            'h1,h2,h3,h4,h5,h6': {
-              color: theme('colors.gray.100'),
+              backgroundColor: theme('colors.gray.800'),
+              color: theme('colors.gray.300'),
             },
           },
         },

@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { GrowingUnderline } from '~/components/ui/growing-underline'
 
-// 定义类别类型
+// Define category type
 type CategoryItem = {
   title: string
   icon: string
@@ -12,94 +12,94 @@ type CategoryItem = {
   items: { title: string; path: string }[]
 }
 
-// 所有技术分类数据
+// All technical category data
 const categories: CategoryItem[] = [
   {
-    title: '面试经验',
+    title: 'Interview Prep',
     icon: '🔍',
-    description: '面试经验分享',
+    description: 'Comprehensive interview preparation resources',
     path: '/categories/interview',
     items: [
-      { title: '算法面试题集', path: '/categories/interview' },
-      { title: '系统设计实战案例', path: '/categories/interview' },
-      { title: '行为面试题解析', path: '/categories/interview' },
+      { title: 'Top Algorithm Questions', path: '/categories/interview' },
+      { title: 'System Design Examples', path: '/categories/interview' },
+      { title: 'Behavioral Question Strategies', path: '/categories/interview' },
     ],
   },
   {
-    title: '产品-运营',
+    title: 'Product Management',
     icon: '📊',
-    description: '产品运营与用户增长',
+    description: 'Product strategy and operational excellence',
     path: '/categories/product',
     items: [
-      { title: '产品经理面试必考方向', path: '/categories/product' },
-      { title: '用户体验方法论', path: '/categories/product' },
-      { title: '数据分析与策略', path: '/categories/product' },
+      { title: 'PM Interview Guides', path: '/categories/product' },
+      { title: 'UX Design Principles', path: '/categories/product' },
+      { title: 'Data-Driven Decision Making', path: '/categories/product' },
     ],
   },
   {
-    title: '算法与数据结构',
+    title: 'Algorithms & Data Structures',
     icon: '👥',
-    description: '算法设计与性能优化',
+    description: 'Master algorithm design and optimization',
     path: '/categories/algorithm',
     items: [
-      { title: '技术特殊面试技巧', path: '/categories/interview' },
-      { title: '高效引用数据结构', path: '/categories/interview' },
-      { title: '设计模式应用艺术', path: '/categories/interview' },
+      { title: 'Coding Interview Techniques', path: '/categories/interview' },
+      { title: 'Advanced Data Structures', path: '/categories/interview' },
+      { title: 'Design Pattern Implementation', path: '/categories/interview' },
     ],
   },
   {
-    title: '后端-架构专区',
+    title: 'Backend & Architecture',
     icon: '⚙️',
-    description: '后端开发与系统架构深度解析',
+    description: 'Server-side development and system design',
     path: '/categories/backend',
     items: [
-      { title: '缓存策略与实践', path: '/categories/backend' },
-      { title: '高并发系统设计', path: '/categories/backend' },
-      { title: '数据库优化技巧', path: '/categories/backend' },
+      { title: 'Effective Caching Strategies', path: '/categories/backend' },
+      { title: 'Building High-Scale Systems', path: '/categories/backend' },
+      { title: 'Database Performance Tuning', path: '/categories/backend' },
     ],
   },
   {
-    title: '计算机基础专区',
+    title: 'CS Fundamentals',
     icon: '💻',
-    description: '计算机科学核心知识体系',
+    description: 'Essential computer science concepts',
     path: '/categories/computer-foundation',
     items: [
-      { title: '数据结构与算法', path: '/categories/algorithm' },
-      { title: '操作系统原理', path: '/categories/algorithm' },
-      { title: '计算机网络基础', path: '/categories/algorithm' },
+      { title: 'Core Data Structures', path: '/categories/algorithm' },
+      { title: 'OS Concepts Simplified', path: '/categories/algorithm' },
+      { title: 'Networking Fundamentals', path: '/categories/algorithm' },
     ],
   },
   {
-    title: '前端-移动专区',
+    title: 'Frontend & Mobile',
     icon: '📱',
-    description: '前端开发与移动应用技术',
+    description: 'Modern UI and mobile development',
     path: '/categories/frontend',
     items: [
-      { title: 'React 高级技巧', path: '/categories/frontend' },
-      { title: 'Flutter 实战指南', path: '/categories/frontend' },
-      { title: '性能优化实践', path: '/categories/frontend' },
+      { title: 'React Best Practices', path: '/categories/frontend' },
+      { title: 'Flutter Development Guide', path: '/categories/frontend' },
+      { title: 'Frontend Performance Tips', path: '/categories/frontend' },
     ],
   },
   {
-    title: '运维-测试专区',
+    title: 'DevOps & Cloud',
     icon: '🔧',
-    description: 'DevOps 与测试保障体系',
+    description: 'Modern DevOps practices and cloud solutions',
     path: '/categories/devops',
     items: [
-      { title: 'CI/CD 实践指南', path: '/categories/devops' },
-      { title: '自动化测试研究', path: '/categories/devops' },
-      { title: '云原生技术栈', path: '/categories/devops' },
+      { title: 'CI/CD Pipeline Mastery', path: '/categories/devops' },
+      { title: 'Test Automation Strategies', path: '/categories/devops' },
+      { title: 'Cloud-Native Development', path: '/categories/devops' },
     ],
   },
   {
-    title: 'AI-大数据专区',
+    title: 'AI & Data Science',
     icon: '🧠',
-    description: '人工智能与大数据技术前沿',
+    description: 'Cutting-edge AI and data technologies',
     path: '/categories/ai',
     items: [
-      { title: '机器学习进阶篇', path: '/categories/ai' },
-      { title: '深度学习实战', path: '/categories/ai' },
-      { title: '大数据处理架构', path: '/categories/ai' },
+      { title: 'Practical Machine Learning', path: '/categories/ai' },
+      { title: 'Deep Learning Applications', path: '/categories/ai' },
+      { title: 'Big Data Engineering', path: '/categories/ai' },
     ],
   },
 ]
@@ -123,22 +123,22 @@ export function TechCategories() {
               />
             </svg>
           </span>
-          <span className="mr-2 md:mr-3">技术分类</span>
+          <span className="mr-2 md:mr-3">Learning Paths</span>
         </div>
         <div className="flex items-center justify-end text-base font-medium leading-6">
           <Link
             href="/tags"
             className="text-indigo-600 transition-colors hover:text-indigo-500 dark:text-indigo-400 dark:hover:text-indigo-300"
-            aria-label="所有分类"
+            aria-label="All categories"
           >
             <GrowingUnderline data-umami-event="all-categories">
-              所有分类 <span className="ml-1">→</span>
+              All Categories <span className="ml-1">→</span>
             </GrowingUnderline>
           </Link>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 py-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-6 py-6 sm:grid-cols-2 md:grid-cols-3">
         {categories.map((category, index) => (
           <CategoryCard key={index} category={category} />
         ))}
@@ -181,7 +181,7 @@ function CategoryCard({ category }: { category: CategoryItem }) {
             href={category.path}
             className="inline-flex items-center rounded-full bg-indigo-50 px-3 py-1 text-sm font-medium text-indigo-600 transition-colors hover:bg-indigo-100 dark:bg-indigo-900/30 dark:text-indigo-300 dark:hover:bg-indigo-800/40"
           >
-            进入专区
+            Enter
             <svg className="ml-1 h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
               <path
                 fillRule="evenodd"

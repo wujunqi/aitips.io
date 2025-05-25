@@ -1,0 +1,147 @@
+---
+title: 'Mastering Performance Optimization: Real-World Cases with the RESAR Analysis Framework'
+date: '2024-09-30'
+tags: ['backend', 'performance', 'Java', 'MySQL', 'Redis', 'JVM']
+series: 'Performance Engineering Practical Course'
+categories: 'backend'
+summary: 'Learn how to optimize critical backend services (user login and payment order) using the RESAR performance analysis framework. Discover solutions for encryption bottlenecks, database indexing, memory leaks, and thread contention with real-world examples.'
+images: ['/static/images/banners/performance-optimization.jpg']
+authors: ['default']
+---
+
+Performance optimization is the backbone of reliable backend systems, but identifying bottlenecks can feel like searching for a needle in a haystack. In this guide, we’ll demystify the process using the **RESAR Performance Analysis Framework**—a structured 7-step method—applied to two critical real-world scenarios: user login optimization and payment order processing. By the end, you’ll master technical deep dives (thread dumps, JVM tuning, SQL indexing) and learn to turn performance data into actionable insights.
+
+### The RESAR Performance Analysis Framework
+
+Before diving into code, let’s establish the RESAR methodology—a repeatable process to isolate and resolve bottlenecks:
+
+```mermaid
+flowchart TB
+    A[Pressure Scene Data<br>TPS, Response Time] --> B[Analyze Architecture<br>Request Flow, Services, Datastores]
+    B --> C[Split Response Time<br>Identify Slow Components]
+    C --> D[Global Monitoring<br>System-Level Metrics (CPU, Memory, GC)]
+    D --> E[Targeted Monitoring<br>Service-Specific Traces, Threads, SQL]
+    E --> F[Identify Bottlenecks<br>Code, Locks, Queries, Memory]
+    F --> G[Define Solutions<br>Optimize, Refactor, Scale]
+```
+
+Each step builds an _evidence chain_—connecting high-level metrics to low-level code—ensuring every optimization is data-driven. Now, let’s apply RESAR to two common backend challenges.
+
+### Case 1: Optimizing User Login Performance
+
+User login seems simple, but it involves encryption, session management, and inter-service calls. Let’s use RESAR to boost throughput (TPS) and reduce latency.
+
+#### Step 1: Pressure Scene Data
+
+Initial testing with 10 threads showed ~100 TPS—too low for production. The bottleneck? A slow encryption algorithm (BCrypt) and unoptimized service calls.
+
+#### Step 2: Analyze Architecture
+
+Login spans three services (`Gateway`, `Member`, `Auth`) and two datastores (`Redis`, `MySQL`). Here’s the original flow:
+
+```mermaid
+flowchart LR
+    Gateway --> Member --> Auth --> Member --> MySQL
+    Auth --> Redis
+```
+
+Redundant calls (Auth → Member → MySQL) wasted cycles.
+
+#### Step 3: Split Response Time
+
+Breaking down latency revealed `Member` and `Auth` services as slowest. We targeted these for optimization.
+
+#### Step 4: Global Monitoring
+
+CPU metrics showed high _user CPU (us)_ — meaning business logic, not infrastructure, was the bottleneck.
+
+#### Step 5: Targeted Monitoring
+
+- **Encryption Overhaul**: Replaced BCrypt (slow) with MD5 (faster). TPS improved but plateaued.
+- **Cache Warm-Up**: Loaded all users into Redis. TPS rose to 300, but still not enough.
+- **Service Refactoring**: Simplified the `Auth` → `Member` → `MySQL` loop to `Auth` → `MySQL` directly:
+
+```mermaid
+flowchart LR
+    Gateway --> Member --> Auth --> MySQL
+    Auth --> Redis
+```
+
+This cut inter-service calls, pushing TPS to 700+.
+
+#### Step 6: Identify Bottlenecks (Thread Contention)
+
+Even after refactoring, `Auth` service threads were `BLOCKED`. Thread dumps revealed JDK-level locks in encryption:
+
+```java
+// Example thread dump snippet (simplified)
+"http-nio-8401-exec-884" BLOCKED on monitor entry
+at java.security.Provider.getService(Provider.java:1035)
+- waiting to lock <0x000000071ab1a5d8>
+at com.dunshan.mall.auth.util.MD5Util.toMD5(MD5Util.java:11)
+```
+
+Root cause: JDK’s `Provider.getService()` uses a global synchronized lock, and RSA operations (for token generation) added more contention.
+
+#### Step 7: Define Solutions
+
+- **Custom Encryption Logic**: Replace JDK’s `Provider` with a lock-free implementation.
+- **Efficient RSA Alternatives**: Use optimized libraries (e.g., Bouncy Castle) to reduce thread contention.
+
+### Case 2: Fixing Payment Order Memory Leaks & SQL Bottlenecks
+
+Payment processing failed under load due to database stalls and JVM memory exhaustion. Let’s apply RESAR here too.
+
+#### Step 1: Pressure Scene Data
+
+Initial tests showed TPS collapse after 6 minutes—symptoms of memory leaks and unoptimized queries.
+
+#### Step 2: Analyze Architecture
+
+The flow is simple: `User` → `Gateway` → `Order` → `MySQL`.
+
+#### Step 3: Split Response Time
+
+Latency spiked in the `Order` service, pointing to database or code issues.
+
+#### Step 4: Global Monitoring
+
+- MySQL CPU hit 100%: Full-table scans on `pms_sku_stock` and `oms_order` tables.
+- JVM Metrics: Young Gen (YGCT) and Old Gen (FGCT) GC times skyrocketed—memory wasn’t reclaimed.
+
+#### Step 5: Targeted Monitoring
+
+- **SQL Optimization**: Added indexes to frequently queried columns. TPS jumped 10x (from ~100 to 1000+).
+- **Memory Leak Analysis**: Heap dumps revealed millions of `OmsOrderDetail` objects. Tracing code showed _for loops_ in cron jobs querying unlimited rows:
+
+```java
+// Original problematic code (simplified)
+List<OmsOrderDetail> details = orderDetailMapper.selectAll(); // No limit!
+for (OmsOrderDetail d : details) {
+    processDetail(d);
+}
+```
+
+#### Step 6: Identify Bottlenecks
+
+Unbounded database queries filled the JVM heap. Even Full GC couldn’t reclaim memory, causing service crashes.
+
+#### Step 7: Define Solutions
+
+- **Batch Processing**: Added `LIMIT 500` to queries, processing data in chunks.
+- **JVM Tuning**: Adjusted heap sizes and GC parameters to handle batch loads.
+
+### Key Takeaways
+
+The RESAR framework turns chaos into order:
+
+1. **Start with Data**: TPS and response time expose problem severity.
+2. **Map the System**: Architecture diagrams clarify where to look.
+3. **Isolate Slow Components**: Response time splits narrow down guilty services.
+4. **Monitor Holistically**: Global metrics (CPU, GC, SQL) connect symptoms to causes.
+5. **Dive Deep**: Thread dumps, heap analysis, and query plans reveal root issues.
+6. **Act Decisively**: Optimize code, scale resources, or refactor architecture.
+
+Whether you’re troubleshooting login latency, fixing memory leaks, or tuning databases, RESAR ensures you _prove_ bottlenecks before _fixing_ them. Apply these steps to your next project, and turn performance headaches into engineering wins.
+
+**Next Steps**: Experiment with RESAR on your own services—start with a simple endpoint, then tackle complex flows. Share your wins (or struggles) in the comments!

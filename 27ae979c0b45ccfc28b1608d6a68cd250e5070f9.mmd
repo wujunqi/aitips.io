@@ -1,0 +1,5 @@
+flowchart TD
+    R[RASP<br>Analyze Request Logic] --> L[Label Malicious Requests<br>Based on CIA Impact]
+    L --> W[WAF<br>Learn Malicious Patterns]
+    W --> D[Defend Against Web Attacks]
+    D --> R[Continuous Feedback Loop]
