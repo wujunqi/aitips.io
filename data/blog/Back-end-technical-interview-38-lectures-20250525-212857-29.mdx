@@ -137,7 +137,7 @@ A single file can span thousands of DataNodes, scaling to petabytes.
 
 ### 3.2 Distributed Computing with MapReduce
 MapReduce processes data in parallel:
-1. **Map Phase**: Split data into chunks and process each with a `map` function (for example, tokenize text into <word, 1> pairs for WordCount).  
+1. **Map Phase**: Split data into chunks and process each with a `map` function (for example, tokenize text into `<word, 1>` pairs for WordCount).  
 2. **Shuffle Phase**: Group intermediate results by key.  
 3. **Reduce Phase**: Aggregate grouped data (such as sum counts for each word).  
 
