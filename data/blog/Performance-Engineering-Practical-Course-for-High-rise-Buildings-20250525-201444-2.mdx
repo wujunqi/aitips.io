@@ -1,0 +1,153 @@
+---
+title: "Mastering Performance Engineering with RESAR: Real-World Case Studies in Distributed Systems"
+date: "2025-05-25"
+tags: ["Performance Engineering", "Distributed Systems", "Kubernetes", "SQL Optimization", "JVM Tuning"]
+series: "Performance Engineering Practical Course for High-rise Buildings"
+categories: "backend"
+summary: "This article introduces the RESAR performance engineering methodology through two real-world case studies, demonstrating how to diagnose and resolve performance bottlenecks in distributed systems involving Gateway services and order generation APIs. Learn key techniques like resource balancing, SQL optimization, JVM tuning, and network analysis."
+images:
+  [
+    "/static/images/banners/32.jpeg",
+  ]
+authors: ["default"]
+---
+
+Performance engineering is more than just a testing phase checkbox—it’s an **end-to-end discipline** requiring foundational skills ("internal strength"), systematic analysis, and closed-loop execution. In this guide, we’ll explore the **RESAR methodology** through two real-world case studies, showing how to tackle bottlenecks in distributed systems.  
+
+
+## 1. The RESAR Philosophy: Beyond Tools, Build Foundational Skills  
+Many teams treat performance as a one-off testing task, leading to post-deployment chaos. RESAR shifts focus to *foundational engineering capabilities*—what we call "internal strength"—to ensure systems meet business capacity goals.  
+
+### Key Pillars of RESAR:  
+- **Foundational Skills**: Master a "performance analysis tech stack" (OS, networking, databases, APM tools) to think *beyond tools* (analogous to having core martial arts skills rather than just relying on weapons).  
+- **Correlative Analysis**: Connect metrics across components (not just isolated tools) to build a *chain of evidence* for bottlenecks.  
+- **Closed-Loop Execution**: Tie performance goals to cost/profit, ensuring tuning and monitoring create tangible business value.  
+
+
+## 2. Case Study 1: Optimizing Gateway Response Time in Kubernetes  
+Imagine a microservices architecture where the Gateway service’s response time spikes to 100ms. Let’s walk through RESAR’s *global→targeted* analysis workflow.  
+
+
+### Phase 1: NFS Server IO Bottlenecks  
+Start with **global metrics** to identify bottlenecks. Use `top` to check CPU utilization—notice high *wa* (IO wait) percentage:  
+
+```bash
+# Check CPU utilization (high 'wa' indicates IO bottlenecks)
+[root@nfs-server ~]# top
+top - 00:12:28 up 32 days,  4:22,  3 users,  load average: 9.89, 7.87, 4.71
+Tasks: 217 total,   1 running, 216 sleeping,   0 stopped,   0 zombie
+%Cpu0  :  0.0 us,  4.0 sy,  0.0 ni, 34.8 id, 61.2 wa,  0.0 hi,  0.0 si,  0.0 st
+%Cpu1  :  0.0 us,  4.7 sy,  0.0 ni, 27.8 id, 67.6 wa,  0.0 hi,  0.0 si,  0.0 st
+```  
+
+Dig deeper with `iostat`—IO utilization hits 100%, confirming storage saturation:  
+
+```bash
+[root@nfs-server ~]# iostat -x -d 1
+Device:         rrqm/s   wrqm/s     r/s     w/s    rkB/s    wkB/s ... %util
+sda               0.00     0.00   94.00   39.00 13444.00 19968.00 ... 100.00
+```  
+
+**Action**: Relocate MySQL data files and logs off the NFS server to reduce IO load. While this didn’t fully resolve TPS issues, it eliminated an IO bottleneck.  
+
+
+### Phase 2: Resource Balancing & Network Interrupts  
+Next, global metrics show a Kubernetes worker node (`k8s-worker-8`) with 95% CPU utilization. Move the Gateway service to a less congested node (e.g., `worker-3`):  
+
+```bash
+# Relocate Gateway deployment to a less busy node
+kubectl patch deployment gateway -p '{"spec":{"template":{"spec":{"nodeName":"k8s-worker-3"}}}}'
+```  
+
+After relocation, TPS improved but *network soft interrupts* (high `si` CPU) emerged. Use `top -Hp` and `cat /proc/interrupts` to confirm network driver contention.  
+
+**Action**: Move the Gateway to `worker-2` to reduce interrupt contention. TPS jumped to 1000, proving resource balancing works.  
+
+
+### Phase 3: Pushing Hardware Limits  
+Finally, maximize resource usage to find capacity limits:  
+- Increase Tomcat thread pools and JDBC connection limits.  
+- Remove non-critical apps (e.g., monitoring tools) to free network bandwidth.  
+
+After cleanup, TPS stabilized at 1200—exceeding business requirements.  
+
+
+## 3. Case Study 2: Tuning Order Generation API  
+A critical "generate order" API has 50 TPS and 700ms latency. Let’s fix bottlenecks in JDBC, JVM, and SQL.  
+
+
+### Phase 1: JDBC Pool Starvation  
+Thread dumps show `DruidDataSource.getConnection()` waits—indicating a too-small JDBC pool:  
+
+```yaml
+# Original (insufficient) JDBC pool configuration
+initial-size: 5  # Initial connection pool size
+min-idle: 10     # Minimum idle connections
+max-active: 20   # Maximum active connections
+
+# Modified (scaled for load)
+initial-size: 20 # Increased initial pool size
+min-idle: 10     # Retain minimum idle connections
+max-active: 40   # Increased max active connections
+```  
+
+After scaling, TPS rose to 150 but became unstable—new bottlenecks emerged.  
+
+
+### Phase 2: JVM Memory & GC Hell  
+`top` shows 100% CPU on GC threads. `jstat -gcutil` reveals frequent Full GCs with no memory reclaimed:  
+
+```bash
+[root@order-service ~]# jstat -gcutil 1 1s
+  S0     S1     E      O      M     CCS    YGC     YGCT    FGC    FGCT     GCT   
+  0.00 100.00 100.00 100.00  94.86  93.15    168   28.822    93  652.664  681.486
+# Full GC can’t reclaim memory—signaling memory leaks or excessive data fetching
+```  
+
+`jmap -histo:live` shows `com.mysql.cj.protocol` objects dominating heap—caused by an **unbounded SQL query**:  
+
+```sql
+-- Original query (no LIMIT, fetches 4M+ rows)
+SELECT * FROM oms_order WHERE id = 0 AND status = 0 AND delete_status = 0;
+```  
+
+**Action**: Add `LIMIT` to the query and refactor code to batch data processing. TPS stabilized as memory pressure eased.  
+
+
+### Phase 3: SQL & Architectural Debt  
+Slow logs reveal two critical issues:  
+1. A bulk `UPDATE` (70% of latency) running in the same DB as real-time transactions.  
+2. Frequent `INSERT` operations with unoptimized `bulk_insert_buffer_size`.  
+
+**Actions**:  
+- Separate bulk workloads from real-time transactions (architectural fix).  
+- Tune `bulk_insert_buffer_size` to optimize batch inserts.  
+
+After fixes, TPS reached 300—proving SQL and architectural optimizations unlock capacity.  
+
+
+## 4. RESAR in Practice: Key Takeaways  
+1. **Foundational Skills > Tools**: Master OS, network, and database fundamentals—they’re your "internal strength".  
+2. **Correlative Analysis**: Use a *chain of evidence* (global metrics → targeted tracing → SQL profiling) to avoid guesswork.  
+3. **Closed-Loop Execution**: Tie optimizations to business capacity goals (e.g., "What’s the max TPS this system supports?").  
+
+
+```mermaid
+mindmap
+  root(RESAR Mastery)
+    Foundational Skills
+      OS Internals
+      Network Protocols
+      Database Tuning
+    Analysis Workflow
+      Global Metrics
+      Targeted Tracing
+      Chain of Evidence
+    Business Alignment
+      Capacity Planning
+      Cost-Profit Modeling
+      Post-Deploy Monitoring  
+```  
+
+
+By applying RESAR’s principles—foundational skills, correlative analysis, and closed-loop execution—you’ll turn performance engineering from a reactive chore into a proactive competitive advantage. Stay tuned for more deep dives into distributed system optimization!

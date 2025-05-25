@@ -1,0 +1,309 @@
+---
+title: "Mastering Kubernetes: Core Components, Pods, and Persistent Storage"
+date: "2025-05-25"
+tags: ["Kubernetes", "Pods", "Volumes", "Persistent Storage", "kubectl"]
+series: "Cloud-Native Deep Dive"
+categories: "backend"
+summary: "Dive into Kubernetes architecture, understand Pods as the core deployment unit, explore storage solutions like Volumes and PV/PVC, and learn to deploy applications with kubectl and YAML configurations."
+images:
+  [
+    "/static/images/banners/125.jpeg",
+  ]
+authors: ["default"]
+---
+
+Kubernetes (K8s) has become the de facto standard for orchestrating containerized applications at scale. In this guide, we’ll break down K8s’ core architecture, explore the fundamental `Pod` resource, and tackle persistent storage—all while learning to deploy applications with hands-on examples.  
+
+
+## 1. Kubernetes Architecture: Master & Worker Nodes  
+K8s clusters split responsibilities between **Master Nodes** (control plane) and **Worker Nodes** (data plane). This separation ensures scalability, resilience, and clear role division.  
+
+
+### Master Node: The Cluster’s “Brain”  
+Master Nodes manage the cluster’s state and orchestrate resources. Key components:  
+- **API Server**: The single entrypoint for all cluster interactions (via RESTful APIs). Tools like `kubectl` and internal K8s components communicate through it.  
+- **Scheduler**: Assigns `Pods` (the smallest deployable units) to Worker Nodes based on resource availability and policies.  
+- **Controller Manager**: Maintains desired state for resources (e.g., ensuring `Deployment` replicas match specifications).  
+- **etcd**: A distributed key-value store for cluster configuration and state (critical for disaster recovery via backups).  
+
+
+### Worker Node: The “Muscle” Executing Workloads  
+Worker Nodes run application containers. Key components:  
+- **kubelet**: Manages container lifecycles on the node (starts/stops containers, monitors health).  
+- **Container Runtime**: Executes containers (e.g., Docker, Containerd).  
+- **kube-proxy**: Handles network routing, service discovery, and load balancing for `Pods`.  
+
+
+### Architecture Visualization  
+```mermaid
+flowchart LR
+    A[Master Node] --> B[API Server]
+    A --> C[Scheduler]
+    A --> D[Controller Manager]
+    A --> E[etcd]
+    F[Worker Node] --> G[kubelet]
+    F --> H[Container Runtime&lt;br /&gt;(Docker, Containerd)]
+    F --> I[kube-proxy]
+    B --> E
+    C --> B
+    D --> B
+    G --> B
+```  
+
+
+## 2. Pod: The Heart of Kubernetes Deployments  
+A `Pod` is K8s’ smallest deployable unit—think of it as a “container pod” holding 1+ tightly coupled containers. Why use `Pods` instead of direct container management?  
+
+
+### Why Pods?  
+- **Shared Network**: Containers in a `Pod` share the same IP/network namespace (via an *Infra Container* `pause`). They communicate over `localhost`.  
+- **Shared Storage**: Containers mount shared `Volumes` (e.g., `emptyDir`, `NFS`), enabling data sharing between containers.  
+
+
+### Example: Multi-Container Pod (Sidecar Pattern)  
+Deploy a `Pod` with an Nginx web server and a Busybox sidecar (for utility tasks). The containers share a temporary `emptyDir` volume.  
+
+```yaml
+# two_container_pod.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-pod
+spec:
+  containers:
+  - name: nginx-container
+    image: nginx
+    volumeMounts:
+    - name: shared-data
+      mountPath: /data
+  - name: busybox-container
+    image: busybox
+    command: ["/bin/sh", "-c", "sleep 3600"]
+    volumeMounts:
+    - name: shared-data
+      mountPath: /data
+  volumes:
+  - name: shared-data
+    emptyDir: {}  # Temporary storage shared between containers
+```  
+
+Deploy and verify:  
+```bash
+kubectl apply -f two_container_pod.yaml
+
+# Verify shared network (Busybox accesses Nginx on localhost:80)
+kubectl exec -it test-pod -c busybox-container -- sh
+wget localhost:80  # Downloads Nginx's default index.html
+
+# Verify shared storage (Busybox writes, Nginx reads)
+echo "Hello from Busybox" > /data/hello.txt
+kubectl exec -it test-pod -c nginx-container -- cat /data/hello.txt
+```  
+
+
+## 3. Persistent Storage with Volumes  
+Containers are ephemeral—data in a container’s filesystem is lost on restart. `Volumes` solve this by attaching external storage to `Pods`.  
+
+
+### Volume Types  
+- **`emptyDir`**: Temporary storage on the node (deleted when `Pod` is removed).  
+- **`hostPath`**: Mounts a node’s local filesystem (use sparingly for logging/configuration).  
+- **`NFS`**: Network-shared storage (multiple `Pods` access the same filesystem).  
+- **`PersistentVolume` (PV) + `PersistentVolumeClaim` (PVC)**: Decouples storage provisioning (PV) from application storage requests (PVC).  
+
+
+### Example: NFS for Shared Storage  
+1. **Set Up NFS Server** (on a Worker Node or external server):  
+   ```bash
+   # Install NFS (all nodes)
+   sudo yum install nfs-utils  
+
+   # On NFS server: Create shared directory & configure access
+   sudo mkdir -p /nfs/k8s-shared
+   echo "/nfs/k8s-shared *(rw,no_root_squash)" | sudo tee -a /etc/exports
+   sudo exportfs -arv
+   sudo systemctl start nfs && sudo systemctl enable nfs
+   ```  
+
+2. **Deploy a `Deployment` with NFS Volume** (YAML):  
+   ```yaml
+   # nfs-deployment.yaml
+   apiVersion: apps/v1
+   kind: Deployment
+   metadata:
+     name: nfs-deployment
+   spec:
+     replicas: 3
+     selector:
+       matchLabels:
+         app: nfs-app
+     template:
+       metadata:
+         labels:
+           app: nfs-app
+       spec:
+         containers:
+         - name: busybox
+           image: busybox
+           command: ["/bin/sh", "-c", "sleep 3600"]
+           volumeMounts:
+           - name: nfs-volume
+             mountPath: /data
+         volumes:
+         - name: nfs-volume
+           nfs:
+             server: k8s-worker2  # NFS server hostname/IP
+             path: /nfs/k8s-shared
+   ```  
+
+3. **Verify Shared Storage** (all `Pods` see the same files):  
+   ```bash
+   kubectl apply -f nfs-deployment.yaml
+   kubectl exec -it &lt;pod-name&gt; -- sh -c "echo 'NFS works!' > /data/test.txt"
+   kubectl exec -it <another-pod-name> -- cat /data/test.txt  # Outputs "NFS works!"
+   ```  
+
+
+### PV & PVC: Decoupling Storage Management  
+- **`PersistentVolume` (PV)**: Admin-managed storage resource (defines capacity, access mode, storage type).  
+- **`PersistentVolumeClaim` (PVC)**: App-level request for storage (matches PV capacity/access mode).  
+
+```yaml
+# my-pv.yaml (Admin defines storage)
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: my-pv
+spec:
+  capacity:
+    storage: 100Mi
+  accessModes:
+    - ReadWriteMany
+  nfs:
+    server: k8s-worker2
+    path: /nfs/k8s-shared
+
+# my-pvc.yaml (App requests storage)
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: my-pvc
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 100Mi
+
+# pod-with-pvc.yaml (Pod mounts PVC)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pv-pod
+spec:
+  containers:
+  - name: busybox
+    image: busybox
+    command: ["/bin/sh", "-c", "sleep 3600"]
+    volumeMounts:
+    - name: pv-storage
+      mountPath: /data
+  volumes:
+  - name: pv-storage
+    persistentVolumeClaim:
+      claimName: my-pvc
+```  
+
+
+## 4. Deploying Apps with kubectl & YAML  
+K8s supports two deployment paradigms: `kubectl` commands (quick prototyping) and YAML/JSON (version-controlled, repeatable deployments).  
+
+
+### Example: Deploy Nginx with `kubectl`  
+```bash
+# Create a Deployment with 3 Nginx replicas
+kubectl create deployment nginx-deploy --image=nginx --replicas=3 --port=80
+
+# Expose the Deployment via NodePort (external access)
+kubectl expose deployment nginx-deploy --type=NodePort --port=80 --target-port=80
+
+# Verify: Access via node IP + NodePort
+kubectl get svc nginx-deploy  # Look for "80:&lt;node-port&gt;/TCP"
+curl http://<node-ip>:<node-port>  # Returns Nginx's default page
+```  
+
+
+### Example: Deploy Nginx with YAML  
+```yaml
+# nginx-deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx-deploy-yaml
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: nginx
+  template:
+    metadata:
+      labels:
+        app: nginx
+    spec:
+      containers:
+      - name: nginx
+        image: nginx
+        ports:
+        - containerPort: 80
+
+# nginx-service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx-svc-yaml
+spec:
+  type: NodePort
+  selector:
+    app: nginx
+  ports:
+    - port: 80
+      targetPort: 80
+```  
+
+Apply and verify:  
+```bash
+kubectl apply -f nginx-deployment.yaml -f nginx-service.yaml
+kubectl get deployment,svc  # Check status
+```  
+
+
+## 5. Managing Pods with kubectl  
+Master these essential `kubectl` commands for `Pod` operations:  
+
+| Command                     | Use Case                                  |  
+|-----------------------------|-------------------------------------------|  
+| `kubectl get pods`          | List all `Pods` in the namespace          |  
+| `kubectl describe pod <name>` | Deep dive into `Pod` details (events, status) |  
+| `kubectl exec -it <name> -- sh` | Access a `Pod`’s shell                   |  
+| `kubectl logs <name>`       | View container logs                       |  
+| `kubectl delete pod <name>` | Remove a `Pod`                            |  
+
+
+## 6. Static Pods: Cluster-Level Infrastructure  
+Static `Pods` are auto-deployed from YAML files in a node’s `/etc/kubernetes/manifests` directory (managed by `kubelet`, not the API Server). They’re used for critical cluster components (e.g., `kube-apiserver`, `etcd`).  
+
+```bash
+# Example: Static Pod manifest for etcd
+ls /etc/kubernetes/manifests/etcd.yaml
+```  
+
+
+## Summary  
+Kubernetes’ power lies in its modular architecture and flexible abstractions:  
+- **Architecture**: Master Nodes orchestrate, Worker Nodes run workloads.  
+- **Pods**: The atomic unit for containerized apps, enabling shared network/storage.  
+- **Volumes**: Solve persistent storage needs (local, network, or PV/PVC).  
+- **Tooling**: `kubectl` and YAML configurations let you deploy, scale, and manage apps with precision.  
+
+By mastering these concepts, you’ll be well-equipped to build, scale, and maintain cloud-native applications in production. Stay tuned for deeper dives into advanced K8s resources like `Deployments`, `Services`, and `Ingress`!  
+

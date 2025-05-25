@@ -1,0 +1,276 @@
+---
+title: "Deep Dive into Web Containers: Tomcat, Jetty, and Real - Time Communication with WebSocket"
+date: "2025-05-25"
+tags: ["Tomcat", "Jetty", "WebSocket", "Servlet", "Backend"]
+series: "In - depth disassembly of Tomcat and Jetty"
+categories: "backend"
+summary: "Explore the essence of Web containers, how Tomcat enables real - time WebSocket communication, Jetty's modular architecture, and effective learning strategies for these crucial backend technologies."
+images:
+  [
+    "/static/images/banners/101.jpeg"
+  ]
+authors: ["default"]
+---
+
+# Deep Dive into Web Containers: Tomcat, Jetty, and Real - Time Communication with WebSocket
+
+Web containers like Tomcat and Jetty are the backbone of modern Java backend development, especially in microservices and real - time applications. In this guide, we’ll unpack what web containers are, how Tomcat powers real - time features with WebSocket, Jetty’s lightweight design, and how to master these technologies.
+
+
+## 1. What Is a Web Container?
+
+### From Static Pages to Dynamic Apps
+Early web servers (e.g., Apache) served static HTML. As user interactions grew, **Servlet technology** emerged—Java “mini - programs” that handle dynamic logic. Servlets can’t run alone, so they need a **Servlet container** to manage their lifecycle (creation, execution, destruction).  
+
+Tomcat and Jetty are **“HTTP Server + Servlet Container”** hybrids (called *web containers*). Unlike heavyweight app servers (e.g., JBoss, WebLogic, which include EJB containers), Tomcat and Jetty are lightweight—ideal for microservices and embedded use cases (like Spring Boot’s default embedded Tomcat).  
+
+
+### Why Lightweight Matters
+In microservices, dozens of small services run simultaneously. Lightweight containers minimize resource usage (memory/CPU) and simplify deployment. Both Tomcat and Jetty support the latest Servlet 4.0 spec, making them future - proof for modern web apps.  
+
+
+## 2. Tomcat: Enabling Real - Time with WebSocket
+
+For apps needing instant updates (collaborative editors, stock tickers), polling (Ajax) or long - polling (Comet) fall short—they’re inefficient and laggy. **WebSocket** solves this by enabling bidirectional communication between browsers and servers.  
+
+
+### How WebSocket Works
+WebSocket is an application - layer protocol that starts with an **HTTP handshake** to upgrade the connection:  
+- The browser sends headers like `Connection: Upgrade` and `Upgrade: websocket`.  
+- The server responds with matching headers to confirm the upgrade.  
+
+After the handshake, data flows over a persistent TCP connection using **frames** (small, streamable chunks). This allows:  
+- Large data to be split into fragments.  
+- Data to be sent incrementally (like HTTP/2 chunks).  
+
+```mermaid
+flowchart LR
+    Browser-->|HTTP Request&lt;br /&gt;Connection: Upgrade<br />Upgrade: websocket| Server
+    Server-->|HTTP Response<br />Connection: Upgrade<br />Upgrade: websocket| Browser
+    Browser-->|Frame - based Data| Server
+    Server-->|Frame - based Data| Browser
+```  
+
+
+### Tomcat’s WebSocket Implementation
+Tomcat treats WebSocket endpoints like “Servlet - like” components. Let’s build a chat app to see how it works.  
+
+
+#### Step 1: Browser - Side WebSocket Client
+The JavaScript client creates a WebSocket connection and handles events (`onopen`, `onclose`, `onmessage`):  
+
+```javascript
+var Chat = {};
+Chat.socket = null;
+Chat.connect = (function(host) {
+    // Check WebSocket support
+    if ('WebSocket' in window) {
+        Chat.socket = new WebSocket(host);
+    } else if ('MozWebSocket' in window) {
+        Chat.socket = new MozWebSocket(host);
+    } else {
+        console.log('WebSocket is not supported by this browser.');
+        return;
+    }
+
+    // On connection open
+    Chat.socket.onopen = function () {
+        console.log('Info: WebSocket connection opened.');
+        document.getElementById('chat').onkeydown = function(event) {
+            if (event.keyCode === 13) {
+                Chat.sendMessage(); // Implement this to send messages
+            }
+        };
+    };
+
+    // On connection close
+    Chat.socket.onclose = function () {
+        document.getElementById('chat').onkeydown = null;
+        console.log('Info: WebSocket closed.');
+    };
+
+    // On message received
+    Chat.socket.onmessage = function (message) {
+        console.log(message.data);
+    };
+});
+```  
+
+
+#### Step 2: Server - Side WebSocket Endpoint
+Tomcat uses `@ServerEndpoint` to map WebSocket logic to a URL. The endpoint manages connections and broadcasts messages:  
+
+```java
+import javax.websocket.*;
+import java.io.IOException;
+import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.atomic.AtomicInteger;
+
+@ServerEndpoint(value = "/websocket/chat")
+public class ChatEndpoint {
+    private static final String GUEST_PREFIX = "Guest";
+    private static final AtomicInteger connectionIds = new AtomicInteger(0);
+    private static final CopyOnWriteArraySet&lt;ChatEndpoint&gt; connections = new CopyOnWriteArraySet&lt;&gt;();
+
+    private final String nickname;
+    private Session session;
+
+    public ChatEndpoint() {
+        nickname = GUEST_PREFIX + connectionIds.getAndIncrement();
+    }
+
+    // Triggered when a client connects
+    @OnOpen
+    public void start(Session session) {
+        this.session = session;
+        connections.add(this);
+        String joinMsg = String.format("* %s has joined.", nickname);
+        broadcast(joinMsg);
+    }
+
+    // Triggered when a client disconnects
+    @OnClose
+    public void end() {
+        connections.remove(this);
+        String leaveMsg = String.format("* %s has disconnected.", nickname);
+        broadcast(leaveMsg);
+    }
+
+    // Triggered when a client sends a message
+    @OnMessage
+    public void incoming(String message) {
+        // Sanitize input to prevent XSS
+        String filteredMsg = String.format("%s: %s", nickname, HTMLFilter.filter(message));
+        broadcast(filteredMsg);
+    }
+
+    // Triggered on WebSocket errors
+    @OnError
+    public void onError(Throwable t) {
+        // Log error (simplified for example)
+        t.printStackTrace();
+    }
+
+    // Send a message to all connected clients
+    private static void broadcast(String msg) {
+        for (ChatEndpoint client : connections) {
+            try {
+                synchronized (client) {
+                    client.session.getBasicRemote().sendText(msg);
+                }
+            } catch (IOException e) {
+                // Handle send failure
+            }
+        }
+    }
+}
+```  
+
+
+### How Tomcat Manages WebSocket
+Tomcat uses two key mechanisms:  
+1. **Endpoint Loading via SCI**: The `ServletContainerInitializer` (SCI) scans for `@ServerEndpoint` - annotated classes at startup. Tomcat’s `WsSci` class registers these endpoints in a `WebSocketContainer`, mapping URLs to endpoints.  
+2. **Protocol Upgrade**: When a WebSocket request arrives, Tomcat upgrades from HTTP to WebSocket using `UpgradeProcessor`. This bypasses the Servlet container, directly routing traffic to the WebSocket endpoint.  
+
+```mermaid
+flowchart TB
+    A[HTTP Request with Upgrade] --> B{Is WebSocket?}
+    B -->|Yes| C[Upgrade Protocol&lt;br /&gt;Set UpgradeProcessor]
+    C --> D[Create WebSocket Session & Endpoint]
+    D --> E[Route via URL Mapping]
+    E --> F[Handle Messages via @OnMessage etc.]
+```  
+
+
+## 3. Jetty: Lightweight and Modular Design
+
+Jetty, like Tomcat, is an “HTTP Server + Servlet Container” but prioritizes **modularity** and **customization**. Used in platforms like Google App Engine, it’s designed for flexibility.  
+
+
+### Jetty’s Architecture
+Jetty’s core components:  
+- **Connectors**: Handle network I/O (supports only NIO in modern versions).  
+- **Handlers**: Process requests (e.g., `ServletHandler` for Servlets, `SessionHandler` for sessions).  
+- **ThreadPool**: A global thread pool shared by all connectors (unlike Tomcat, which uses per - connector thread pools).  
+
+```mermaid
+flowchart LR
+    subgraph Jetty Server
+        Connector1[Connector: Port 8080] --> HandlerChain[Handler Chain&lt;br /&gt;ServletHandler → SessionHandler → ...]
+        Connector2[Connector: Port 8443] --> HandlerChain
+        ThreadPool[Global ThreadPool] --> Connector1
+        ThreadPool --> Connector2
+        ThreadPool --> HandlerChain
+    end
+```  
+
+
+### Jetty’s Connector: NIO - Driven Design
+Jetty’s Connector leverages Java NIO (non - blocking I/O) for efficiency. Key components:  
+- **Acceptor**: Accepts new connections (runs in a thread pool).  
+- **SelectorManager/ManagedSelector**: Monitors I/O events (like new data or closed connections) across multiple channels.  
+- **Connection**: Parses protocols (like HTTP) and dispatches requests to handlers.  
+
+```mermaid
+flowchart LR
+    Acceptor[Acceptor: Listen for Connections] -->|New Channel| ManagedSelector[ManagedSelector: Monitor I/O Events]
+    ManagedSelector -->|Register Channel| Selector[Selector: Track I/O Readiness]
+    Selector -->|I/O Event| EndPoint[EndPoint: Bind to Connection]
+    EndPoint -->|Callback| Connection[Connection: Parse Protocol & Handle Request]
+    Connection --> Handler[Handler: Process Business Logic]
+```  
+
+
+### Key Differences from Tomcat
+- **Thread Model**: Jetty uses a single global thread pool; Tomcat uses per - connector thread pools.  
+- **Modularity**: Jetty’s handlers are fully pluggable (enable/disable features like sessions easily).  
+- **I/O Focus**: Jetty’s Connector is purely NIO - based, while Tomcat supports multiple I/O models (NIO, APR).  
+
+
+## 4. How to Learn Web Containers Effectively
+
+Mastering Tomcat, Jetty, and related technologies requires building foundational knowledge:  
+
+
+### 1. Operating System Fundamentals
+Understand:  
+- Processes, threads, and I/O models (blocking, non - blocking, asynchronous).  
+- Network protocols (TCP/IP, HTTP) and OSI layers.  
+- Memory management (virtual memory, kernel/userspace).  
+
+*Recommended Read*: *Advanced Programming in the UNIX Environment*  
+
+
+### 2. Java Core & Concurrency
+Focus on:  
+- Java NIO (channels, buffers, selectors) and concurrency (thread pools, atomic classes, concurrent collections).  
+- JVM internals (class loading, memory model, GC).  
+
+*Recommended Reads*: *Effective Java*, *Java Concurrency in Practice*, *Inside the Java Virtual Machine*  
+
+
+### 3. Java Web Basics
+Start with **Servlets and Servlet containers**—they’re the foundation of frameworks like Spring. Understand:  
+- Servlet lifecycle (init, service, destroy).  
+- How containers manage sessions and requests.  
+
+Then, explore frameworks (e.g., Spring) as higher - level abstractions built on Servlets.  
+
+
+### 4. Hands - On Practice
+- Build small apps (like the WebSocket chat) to test concepts.  
+- Dive into open - source code: Debug Tomcat/Jetty’s WebSocket or Connector logic.  
+
+
+## Final Thoughts
+
+Tomcat and Jetty embody two philosophies: Tomcat prioritizes broad compatibility and enterprise features (like WebSocket), while Jetty emphasizes modularity and lightweight execution. By learning their internals, you’ll gain insights into:  
+- How real - time features work under the hood.  
+- How web servers handle concurrency and I/O.  
+- How frameworks like Spring build on top of Servlet containers.  
+
+As you deepen your knowledge, you’ll start seeing patterns across technologies—whether it’s WebSocket’s framing or Jetty’s NIO callbacks, the “why” behind design choices will become clear.  
+
+Ready to start? Clone a Tomcat/Jetty repo, debug a WebSocket endpoint, or build a custom Jetty handler—hands - on learning is the fastest path to mastery.  
+
+Happy coding! 🚀

@@ -2,11 +2,10 @@ import 'css/tailwind.css'
 import 'css/twemoji.css'
 import 'react-medium-image-zoom/dist/styles.css'
 import 'remark-github-blockquote-alert/alert.css'
-import '../css/cjk-font.css'
 
 import clsx from 'clsx'
 import type { Metadata } from 'next'
-import { Inter, JetBrains_Mono, Playpen_Sans } from 'next/font/google'
+import { JetBrains_Mono, Nunito, Playpen_Sans } from 'next/font/google'
 import { UmamiAnalytics } from '~/components/analytics/umami'
 import { Footer } from '~/components/footer'
 import { Header } from '~/components/header'
@@ -14,13 +13,20 @@ import { KBarSearchProvider } from '~/components/search/kbar-provider'
 import { TiltedGridBackground } from '~/components/ui/tilted-grid-background'
 import { SITE_METADATA } from '~/data/site-metadata'
 import { ThemeProviders } from './theme-providers'
-import localFont from 'next/font/local'
 
 const FONT_PLAYPEN_SANS = Playpen_Sans({
   subsets: ['latin'],
   display: 'swap',
   weight: ['800'],
   variable: '--font-playpen-sans',
+})
+
+const FONT_NUNITO = Nunito({
+  subsets: ['latin'],
+  display: 'swap',
+  style: ['normal', 'italic'],
+  weight: ['400', '500', '600', '700', '800'],
+  variable: '--font-nunito',
 })
 
 const FONT_JETBRAINS_MONO = JetBrains_Mono({
@@ -30,42 +36,6 @@ const FONT_JETBRAINS_MONO = JetBrains_Mono({
   display: 'swap',
   variable: '--font-jetbrains-mono',
 })
-
-const FONT_INTER = Inter({
-  subsets: ['latin'],
-  display: 'swap',
-  weight: ['400', '500', '600', '700', '800'],
-  variable: '--font-inter',
-})
-
-// 添加Source Han Sans字体
-const FONT_SOURCE_HAN_SANS = localFont({
-  src: [
-    {
-      path: '../fonts/SourceHanSansCN-Regular.otf',
-      weight: '400',
-      style: 'normal',
-    },
-    {
-      path: '../fonts/SourceHanSansCN-Medium.otf',
-      weight: '500',
-      style: 'normal',
-    },
-    {
-      path: '../fonts/SourceHanSansCN-Bold.otf',
-      weight: '700',
-      style: 'normal',
-    },
-  ],
-  variable: '--font-source-han-sans',
-  display: 'swap',
-})
-
-// 修改字体配置为英文优先
-const FONT_FALLBACK_CSS = {
-  fontFallback: `var(--font-inter), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`,
-  codeFontFallback: `var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace`,
-}
 
 export let metadata: Metadata = {
   metadataBase: new URL(SITE_METADATA.siteUrl),
@@ -80,7 +50,7 @@ export let metadata: Metadata = {
     url: './',
     siteName: SITE_METADATA.title,
     images: [SITE_METADATA.socialBanner],
-    locale: 'en-US',
+    locale: 'en_US',
     type: 'website',
   },
   alternates: {
@@ -114,19 +84,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html
       lang={SITE_METADATA.language}
       className={clsx(
-        'scroll-smooth',
+        'w-full overflow-x-hidden scroll-smooth',
+        FONT_NUNITO.variable,
         FONT_JETBRAINS_MONO.variable,
-        FONT_PLAYPEN_SANS.variable,
-        FONT_INTER.variable,
-        FONT_SOURCE_HAN_SANS.variable
+        FONT_PLAYPEN_SANS.variable
       )}
       suppressHydrationWarning
-      style={
-        {
-          '--font-fallback': FONT_FALLBACK_CSS.fontFallback,
-          '--code-font-fallback': FONT_FALLBACK_CSS.codeFontFallback,
-        } as React.CSSProperties
-      }
     >
       <link rel="apple-touch-icon" sizes="76x76" href={`${basePath}/static/favicons/favicon.ico`} />
       <link
@@ -159,7 +122,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           'bg-white text-neutral-900',
           'dark:bg-dark dark:text-gray-100',
         ])}
-        suppressHydrationWarning
       >
         <TiltedGridBackground className="inset-x-0 top-0 z-[-1] h-[50vh]" />
         <ThemeProviders>

@@ -1,0 +1,260 @@
+---
+title: 'Mastering Autonomous Agent Development: Concepts, Frameworks, and 24-Point Game实战'
+date: '2024-09-15'
+tags: ['Autonomous Agent', 'LLM', 'AutoGPT', 'Swarm', 'Machine Teaching']
+series: "LLM Autonomous Agent Application Practical Course"
+categories: "ai"
+summary: 'This guide explores autonomous agent development, covering core concepts (flexibility, multi-team collaboration, edge/cloud environments), advanced Block techniques in AutoGPT Platform (error handling, auth, testing), and hands-on 24-point game implementation with Swarm. Learn to build AI-driven systems using structured methods and lightweight frameworks.'
+images:
+  [
+    '/static/images/banners/23.jpeg',
+  ]
+authors: ['default']
+---
+
+## Introduction to Autonomous Agents  
+Autonomous agents represent the next evolution of AI-driven systems—flexible, self-optimizing applications that adapt to real-world feedback. Unlike rigid traditional apps (hard-coded with no post-deployment learning), autonomous agents use AI (like LLMs or reinforcement learning) to evolve behavior over time. This guide synthesizes three key perspectives: **core concepts of autonomous agents**, **advanced development with AutoGPT Platform**, and **hands-on implementation with Swarm** (using the 24-point game as a unifying case study).  
+
+
+## Core Concepts: What Makes an Agent "Autonomous"?  
+Before diving into tools, let’s clarify what distinguishes autonomous agents from traditional software and Chatbots:  
+
+
+### 1. Autonomy vs. Automation  
+- **Traditional Apps**: Rigid, hard-coded workflows. Once deployed, no self-improvement.  
+- **Autonomous Agents**: *Flexible*, AI-driven systems. Post-deployment, they learn from feedback (user input, sensor data) to optimize workflows.  
+
+Modern AI (LLMs, deep reinforcement learning) enables this flexibility—agents act on real-time signals (e.g., IoT sensors, user requests) and self-tune.  
+
+
+### 2. Team Collaboration for Agent Design  
+Building powerful agents requires three roles:  
+- **AI Experts** (LLM/RL algorithms)  
+- **App Developers** (coding, system architecture)  
+- **Domain Specialists** (industry/business process knowledge)  
+
+No single role can build complex agents alone—curiosity and cross-disciplinary learning are critical.  
+
+
+### 3. Agent Deployment Environments  
+Agents run in diverse environments, each with unique constraints:  
+
+#### Edge Cloud (Industrial Scenarios)  
+- **Challenges**: Low latency, high availability (99.99%+), limited resources (CPU/RAM), unstable networks, power risks.  
+- **Solutions**:  
+  - *Stateless services* for horizontal scaling.  
+  - *Lightweight ML models* (≤14B parameters, e.g., Qwen 2.5 7B) due to resource limits.  
+  - Redundant backups for power/network failures.  
+  - Strict auth/encryption (HTTPS, CoAP, MQTT) for security.  
+
+#### Enterprise Private Cloud/LAN  
+Similar to edge cloud but with better infrastructure—focus on real-time processing and continuous improvement.  
+
+#### Client Devices (PCs, Smartphones)  
+- **Challenges**: Limited resources, high security risks (malware).  
+- **Best for**: Simple agents (complex agents rarely run client-side due to security/upgrade costs).  
+
+
+### 4. Machine Teaching: Train Agents Like Students  
+In *Kence Anderson’s Autonomous AI Design*, **machine teaching** is key: treat agents as students needing structured training. The process has stages:  
+
+```mermaid
+flowchart LR
+    A[Novice&lt;br /&gt;Follow Rules] --> B[Advanced Novice&lt;br /&gt;Handle Exceptions]
+    B --> C[Competent&lt;br /&gt;Abstract Strategies]
+    C --> D[Proficient&lt;br /&gt;Adapt Strategies]
+    D --> E[Expert&lt;br /&gt;Intuitive Decision-Making]
+```  
+
+To implement machine teaching:  
+1. **Define Skills**: Break tasks into modular skills (e.g., "generate 24-point expression", "validate solution").  
+2. **Orchestrate Skills**: Design how skills interact (like a flow diagram).  
+3. **Map to Tech**: Choose tools (LLMs, ML, decision trees) for each skill.  
+
+
+## Deep Dive: AutoGPT Platform’s Block Architecture  
+AutoGPT Platform uses **Blocks** (reusable components) to build agent workflows. Let’s explore advanced Block techniques.  
+
+
+### 1. Block Error Handling  
+Agents must handle API failures, invalid inputs, etc. Add an `error` field to Block outputs and use `try/except` in `run()`:  
+
+```python
+class Output(BlockSchema):
+    summary: str = SchemaField(description="Summary of data")
+    error: str = SchemaField(description="Error message if failure")
+
+def run(self, input_data: Input, **kwargs) -> BlockOutput:
+    try:
+        # API call or logic
+        response = self.fetch_data(input_data.topic)
+        yield "summary", response["extract"]
+    except requests.exceptions.HTTPError as e:
+        raise RuntimeError(f"HTTP error: {e}")
+```  
+
+
+### 2. Authenticated Blocks (API Key/OAuth2)  
+Secure Blocks with auth. For GitHub’s API (supports both API keys and OAuth2):  
+
+```python
+class GitHubBlock(Block):
+    class Input(BlockSchema):
+        credentials: CredentialsMetaInput[
+            Literal[ProviderName.GITHUB], Literal["api_key", "oauth2"]
+        ] = CredentialsField(
+            required_scopes={"repo"},
+            description="Authenticate with GitHub API key or OAuth2",
+        )
+
+    def run(
+        self,
+        input_data: Input,
+        *,
+        credentials: Credentials,  # Handles API key/OAuth2
+        **kwargs,
+    ) -> BlockOutput:
+        # Use credentials for auth
+        headers = {"Authorization": credentials.bearer()}
+        response = requests.get("https://api.github.com/repos", headers=headers)
+        ...
+```  
+
+
+### 3. Block Testing (Mocking & Validation)  
+Test Blocks without real API calls using `test_mock` and type assertions:  
+
+```python
+def __init__(self):
+    super().__init__(
+        id="unique-block-id",
+        input_schema=Input,
+        output_schema=Output,
+        test_input={"topic": "AI"},  # Sample input
+        test_output=("summary", str),  # Assert output type
+        test_mock={"fetch_data": lambda url: {"extract": "mocked summary"}},  # Mock API
+    )
+```  
+
+Run tests with:  
+```bash
+poetry run pytest -s test/block/test_single_block.py --block GitHubBlock
+```  
+
+
+### 4. Agent Marketplace & Protocol  
+AutoGPT Platform’s **Agent Marketplace** lets developers share/sell agents (like app stores). It’s cloud-based, with plans to connect local deployments.  
+
+For interoperability, AutoGPT adopts the [Agent Protocol](https://agentprotocol.ai/), standardizing agent-client communication and benchmarking.  
+
+
+## Hands-On: Build a 24-Point Game Agent with Swarm  
+Swarm is a lightweight framework for agent workflows. Let’s implement the 24-point game (generate 4 cards, solve with `a op b op c op d = 24`, validate) using Swarm’s `Agent` and `Handoff` concepts.  
+
+
+### 1. Role Modeling & Workflow  
+We need 4 agents (mirroring AutoGPT’s design):  
+- `GameDealer`: Generate 4 random cards (1-13).  
+- `MathProdigy`: Find a 24-point expression.  
+- `GameJudger`: Validate the expression.  
+- `GamePlayer`: Handle user input.  
+
+```mermaid
+flowchart LR
+    A[GameDealer&lt;br /&gt;Generate Cards] --> B[GamePlayer&lt;br /&gt;User/AI Input]
+    B --> C[MathProdigy&lt;br /&gt;Solve 24]
+    C --> D[GameJudger&lt;br /&gt;Validate]
+    D --> A[New Round?]
+```  
+
+
+### 2. External Functions for Skills  
+Define functions for core tasks (e.g., `get_24_expression`, `check_expression`):  
+
+```python
+def get_24_expression(last_cards: str) -> str:
+    """Generate a 24-point expression for [a, b, c, d]."""
+    # Use LLM or cached logic
+    cards = json.loads(last_cards)
+    return find_24_expression(cards)  # Reuse helper logic
+
+def check_expression(expression: str, last_cards: str) -> str:
+    """Validate if expression equals 24."""
+    result = eval(expression.replace("'", ""))  # Simplified for demo
+    return "Correct" if abs(result - 24) < 0.001 else "Wrong"
+```  
+
+
+### 3. Agent Configuration with Prompts  
+Swarm agents use *system* and *user* prompts. Define templates for each agent:  
+
+```python
+instruction_templates = {
+    "GameDealer": "Generate 4 unique numbers (1-13, no repeats). Return as [a,b,c,d].",
+    "MathProdigy": "Find a 24-point expression for {cards}. Return only the expression.",
+    # ... other agents
+}
+
+def get_system_prompt(agent_name, context):
+    return instruction_templates[agent_name].format(**context)
+```  
+
+
+### 4. Handoff: Chain Agents Seamlessly  
+Swarm’s `Handoff` passes output from one agent to the next. For example, after `MathProdigy` generates an expression, `GameJudger` validates it:  
+
+```python
+def solve_and_validate(cards: str):
+    # Run MathProdigy to get expression
+    math_agent = Agent(name="MathProdigy", model="qwen2.5", functions=[get_24_expression])
+    response = client.run(
+        agent=math_agent,
+        messages=[{"role": "user", "content": get_system_prompt("MathProdigy", {"cards": cards})}],
+    )
+    expression = response.messages[-1]["content"]
+
+    # Handoff to GameJudger
+    judge_agent = Agent(name="GameJudger", model="qwen2.5", functions=[check_expression])
+    response = client.run(
+        agent=judge_agent,
+        messages=[{"role": "user", "content": f"Validate {expression} for {cards}"}],
+    )
+    return response.messages[-1]["content"]
+```  
+
+
+### 5. Run the Game  
+Orchestrate agents in a loop:  
+
+```python
+def main():
+    dealer = Agent(name="GameDealer", model="qwen2.5", functions=[])
+    cards = client.run(agent=dealer, messages=[{"role": "user", "content": "Deal cards"}])["content"]
+    
+    while True:
+        result = solve_and_validate(cards)
+        if result == "Correct":
+            print("You win! New round...")
+            cards = client.run(agent=dealer, messages=[{"role": "user", "content": "Deal new cards"}])["content"]
+        else:
+            print("Try again!")
+```  
+
+
+## Why Swarm? Lightweight Flexibility  
+Swarm prioritizes simplicity—no complex orchestration engines. It’s ideal for:  
+- Prototyping agents quickly.  
+- Teaching agent fundamentals (great for workshops).  
+- Small-scale production (with minor extensions).  
+
+
+## Key Takeaways  
+1. **Autonomy is King**: Agents evolve; traditional apps don’t. Design for post-deployment learning.  
+2. **Teamwork Matters**: AI, dev, and domain experts must collaborate.  
+3. **Frameworks Scale Work**: AutoGPT’s Blocks and Swarm’s lightweight agents turn ideas into code fast.  
+4. **Learn by Doing**: The 24-point game (simple yet illustrative) teaches core agent patterns (skill decomposition, function calling, validation).  
+
+Next, we’ll explore **DSPy**—a framework for automated prompt engineering. Stay tuned!  
+
+
+*Want to experiment? Clone the [24-point game repo](https://github.com/your-username/agent-24-game) and swap LLMs (Qwen, GPT-4o, or open-source models).*

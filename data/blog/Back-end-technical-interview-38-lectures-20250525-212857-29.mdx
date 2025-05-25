@@ -1,0 +1,210 @@
+---
+title: 'System Performance, Big Data, and Runtime Fundamentals: Building Scalable Architectures'
+date: '2025-05-25'
+tags: ['performance-optimization', 'big-data', 'distributed-systems', 'concurrency', 'jvm']
+series: "Back-end technical interview 38 lectures"
+categories: "backend"
+summary: 'This guide integrates insights on application runtime mechanics, 7 - layer performance optimization, and big data architectures to help developers design scalable systems. It covers how programs run, performance optimization across hardware and software layers, and leveraging Hadoop/Spark for large - scale data processing.'
+images:
+  [
+    '/static/images/banners/131.jpeg',
+  ]
+authors: ['default']
+---
+
+# System Performance, Big Data, and Runtime Fundamentals: Building Scalable Architectures
+
+In modern software development, creating systems that can handle high concurrency, process huge amounts of data, and run efficiently demands mastering three core areas: **how applications execute** (runtime mechanics), **how to optimize performance** across different layers, and **how to process big data** on a large scale. This guide combines knowledge from three technical in - depth analyses into a unified resource for backend engineers.
+
+
+## Part 1: How Programs Run – From Code to Scalable Execution
+
+A program is static code stored on disk. To perform tasks, it transforms into a **process** — an active entity with memory, resources, and execution logic. Let's break down the runtime mechanics:
+
+
+### 1.1 Process Structure: Code, Stack, and Heap
+When a program starts, the operating system (OS) loads it into memory as a process. A process consists of:
+- **Executable Code**: The compiled instructions that the CPU executes.
+- **Stack**: A LIFO (last - in - first - out) area used for local variables, function calls, and pointers to data allocated on the heap.
+- **Heap**: Memory allocated dynamically for objects, arrays, and shared data.
+- **OS Data Structures**: For process management (such as PID and resource limits).
+
+```mermaid
+flowchart TB
+    subgraph Process
+        direction LR
+        Code[Executable Code] --> Stack[Stack: Local Vars, Function Calls]
+        Stack --> Heap[Heap: Dynamic Memory (Objects/Arrays)]
+        Heap --> OSData[OS Data Structures]
+    end
+    CPU --> Process
+```
+
+### 1.2 Concurrency with Threads
+Modern servers can handle thousands of concurrent requests, yet CPUs have a limited number of cores. The OS uses **time - sharing** to make it seem like multiple threads are “running at the same time”:
+- A **thread** is a lightweight sub - process with its own stack, sharing the process’s heap and code.
+- Threads switch on the CPU in very small time slices, creating the illusion of parallelism.
+
+Threads have three states:
+- **Running**: Actively executing on a CPU core.
+- **Ready**: Waiting for CPU time.
+- **Blocked**: Waiting for I/O, locks, or resources (like database connections).
+
+```mermaid
+stateDiagram - v2
+    [*] --> Ready
+    Ready --> Running : CPU Allocation
+    Running --> Ready : Time Slice Expires
+    Running --> Blocked : I/O or Lock Wait
+    Blocked --> Ready : Resource Available
+    Blocked --> [*] : Fatal Error
+```
+
+### 1.3 Thread Safety and System Bottlenecks
+When multiple threads access shared heap data, **race conditions** can occur (for example, two threads incrementing the same counter). Use **locks** to protect critical sections:
+
+```java
+// Java example: Synchronized block to ensure thread safety
+public class Counter {
+    private int count = 0;
+    private final Object lock = new Object();
+
+    public void increment() {
+        synchronized (lock) { // Critical section protected by lock
+            count++;
+        }
+    }
+}
+```
+
+Locks and I/O operations can cause threads to block, reducing throughput. If too many threads block (such as waiting for database connections), systems can slow down or crash. Mitigation methods include:
+- **Distributed Architecture**: Scale using clusters (like AWS Auto Scaling).
+- **Rate Limiting**: Control the volume of requests at the gateway.
+- **Degradation**: Prioritize critical features during traffic surges.
+
+
+## Part 2: 7 - Layer Performance Optimization
+
+Performance is the cornerstone of user experience. Optimization requires analyzing **response time**, **throughput**, **concurrency**, and **system metrics** (CPU, memory, I/O). Let's explore optimization across seven layers:
+
+
+### 2.1 Performance Testing: Measure Before Optimizing
+Performance testing simulates load to measure:
+- **Performance Testing**: Verify if the system meets design goals (low latency, high throughput under target load).
+- **Load Testing**: Push the system to its capacity (throughput peaks, latency increases).
+- **Stress Testing**: Push the system to the breaking point to find failure points.
+- **Soak Testing**: Run the system under load for hours or days to check stability.
+
+The relationship between throughput, latency, and concurrency forms a **performance curve**:
+
+```mermaid
+flowchart LR
+    A[Low Concurrency] -->|Performance Test| B[Throughput ↑, Latency Stable]
+    B --> C[Moderate Concurrency] -->|Load Test| D[Throughput Peaks, Latency ↑]
+    D --> E[High Concurrency] -->|Stress Test| F[Throughput ↓, Latency Spikes, System Crashes]
+```
+
+### 2.2 7 Layers of Optimization
+Optimize from infrastructure to code:
+
+1. **Data Center Layer**: Use multi - region deployments (such as AWS Global Accelerator) to reduce network latency for global users.  
+2. **Hardware Layer**: Upgrade components (for example, 10Gbps NICs reduced Spark job latency by 80% in one case).  
+3. **OS Layer**: Tune settings (like disabling `transparent_hugepage` in Linux to reduce CPU overhead for JVM - based apps like Spark).  
+4. **Virtual Machine Layer** (e.g., JVM): Optimize garbage collection (GC) to avoid stop - the - world pauses.  
+5. **Infrastructure Components Layer**: Tune web servers (such as Tomcat thread pools), database connection pools, and frameworks.  
+6. **Architecture Layer**: Use:  
+   - *Caching* (Redis) for read - heavy workloads.  
+   - *Message Queues* (Kafka) for async processing.  
+   - *Clusters* (AWS ECS) for horizontal scaling.  
+7. **Code Layer**: Optimize with:  
+   - Efficient data structures (like hash maps for O(1) lookups).  
+   - Async I/O (such as Java NIO) to avoid blocking.  
+   - Pooling (thread pools, connection pools) to reuse resources.  
+
+
+## Part 3: Big Data Architectures – Distribute to Conquer Scale
+
+Big data (petabytes of logs, user behavior, and database records) requires distributed storage and computing. Key technologies:
+
+
+### 3.1 Distributed Storage with HDFS
+Hadoop Distributed File System (HDFS) stores large amounts of data across clusters:
+- **NameNode**: Manages metadata (file names, block locations).  
+- **DataNode**: Stores data as blocks (default 128MB), with replication for fault tolerance.  
+
+A single file can span thousands of DataNodes, scaling to petabytes.
+
+
+### 3.2 Distributed Computing with MapReduce
+MapReduce processes data in parallel:
+1. **Map Phase**: Split data into chunks and process each with a `map` function (for example, tokenize text into <word, 1> pairs for WordCount).  
+2. **Shuffle Phase**: Group intermediate results by key.  
+3. **Reduce Phase**: Aggregate grouped data (such as sum counts for each word).  
+
+```java
+// Simplified MapReduce for WordCount (Java)
+public class WordCount {
+  public static class TokenizerMapper extends Mapper<Object, Text, Text, IntWritable> {
+    private final IntWritable one = new IntWritable(1);
+    private Text word = new Text();
+
+    public void map(Object key, Text value, Context context) throws IOException {
+      StringTokenizer tokens = new StringTokenizer(value.toString());
+      while (tokens.hasMoreTokens()) {
+        word.set(tokens.nextToken());
+        context.write(word, one);
+      }
+    }
+  }
+
+  public static class IntSumReducer extends Reducer<Text, IntWritable, Text, IntWritable> {
+    private IntWritable result = new IntWritable();
+
+    public void reduce(Text key, Iterable<IntWritable> values, Context context) throws IOException {
+      int sum = 0;
+      for (IntWritable val : values) sum += val.get();
+      result.set(sum);
+      context.write(key, result);
+    }
+  }
+}
+```
+
+### 3.3 SQL - on - Hadoop with Hive
+Hive allows you to query big data using SQL, translating queries into MapReduce jobs. For example:  
+`SELECT pageid, age, COUNT(1) FROM pv_users GROUP BY pageid, age;`  
+
+Hive compiles SQL into a Directed Acyclic Graph (DAG) of operations (like filtering, grouping) and then executes it via Hadoop.
+
+
+### 3.4 In - Memory Speed with Spark
+Spark speeds up big data processing using **in - memory computing** (as opposed to MapReduce’s disk - based shuffling). Its **Resilient Distributed Dataset (RDD)** API simplifies complex workflows:
+
+```scala
+// Spark WordCount (Scala)
+val textFile = sc.textFile("hdfs://...")
+val counts = textFile.flatMap(line => line.split(" "))
+  .map(word => (word, 1))
+  .reduceByKey(_ + _)
+counts.saveAsTextFile("hdfs://...")
+```
+
+Spark’s DAG scheduler optimizes job execution, often reducing latency by 100x for iterative tasks (such as machine learning).
+
+
+### 3.5 Real - Time Stream Processing
+For millisecond - level analytics (like fraud detection), use stream processing engines:
+- **Spark Streaming**: Micro - batch processing (split streams into tiny batches).  
+- **Flink**: True stream processing with low - latency windowing.  
+
+
+## Final Thoughts: A Holistic Approach to Scalability
+
+Building scalable systems requires balancing:
+- **Runtime Efficiency**: Understand threads, locks, and OS mechanics to avoid bottlenecks.  
+- **Multi - Layer Optimization**: Tune infrastructure, hardware, and code to maximize throughput.  
+- **Big Data Mastery**: Leverage distributed storage and computing for petabyte - scale workloads.  
+
+By integrating these disciplines, you’ll design systems that can handle traffic spikes, process large amounts of data, and deliver fast user experiences — which is crucial for modern backend engineering.
+
+Remember: Optimization is an iterative process. Test, measure, optimize, and repeat. Use the 7 - layer framework to identify bottlenecks and embrace distributed architectures for scaling.

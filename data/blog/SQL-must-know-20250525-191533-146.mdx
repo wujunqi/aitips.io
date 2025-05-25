@@ -1,0 +1,237 @@
+---
+title: "Mastering SQL: DBMS Architectures, Query Optimization, Stored Procedures, and Table Joins"
+date: "2025-05-25"
+tags: ["SQL", "Database", "Stored Procedures", "Query Optimization", "Table Joins"]
+series: "SQL Mastery"
+categories: "backend"
+summary: "Dive into SQL essentials: DBMS storage models, query optimization techniques, stored procedure best practices, and SQL92 table join strategies. Learn how to optimize performance and write maintainable database code."
+images:
+  [
+    "/static/images/banners/20.jpeg",
+  ]
+authors: ["default"]
+---
+
+# Mastering SQL: DBMS Architectures, Query Optimization, Stored Procedures, and Table Joins  
+
+This article wraps up the foundational phase of our SQL series, addressing common questions and deepening your understanding of *database management systems (DBMS)*, *query optimization*, *stored procedures*, and *table joins*. Whether you’re tuning query performance, automating workflows with stored procedures, or combining data across tables, these concepts are critical for efficient database development.  
+
+
+## Part 1: DBMS Storage Architectures — Row vs. Column Storage  
+
+Understanding how databases store data is key to optimizing performance. Let’s compare **row storage** and **column storage**, and when to use each.  
+
+
+### Row Storage vs. Column Storage  
+- **Row Storage**: Stores entire rows sequentially (e.g., MySQL, Oracle). Ideal for *OLTP (Online Transaction Processing)* workloads (e.g., user logins, order processing), where you frequently update/insert individual rows.  
+- **Column Storage**: Stores columns sequentially. Adjacent values share the same data type, enabling aggressive compression — reducing I/O for large-scale reads. Perfect for *OLAP (Online Analytical Processing)* (e.g., business intelligence, historical data analysis), where you run complex aggregations on massive datasets.  
+
+
+### Why Column Storage Reduces I/O  
+Columnar storage groups identical data types, making compression more effective. For example, a column of integers compresses better than a row with mixed data types. Smaller data sizes mean fewer disk reads, speeding up batch queries.  
+
+```mermaid
+flowchart LR
+    A[Row Storage] -->|Stores entire rows sequentially| B[Frequent row updates&lt;br /&gt;OLTP: e.g., MySQL, Oracle]
+    C[Column Storage] -->|Stores columns sequentially| D[Efficient compression&lt;br /&gt;Batch queries<br />OLAP: e.g., Analytics Databases]
+    D --> E[Reduces I/O via compression]
+```  
+
+
+## Part 2: Query Optimization Deep Dive  
+
+Even simple SQL queries can be optimized. Let’s tackle common questions about `COUNT()`, `LIMIT`, `ORDER BY`, and `IN`/`EXISTS`.  
+
+
+### Optimizing `COUNT()` in MySQL  
+In MySQL, `COUNT(*)` vs. `COUNT(1)` vs. `COUNT(column)` behaves differently based on the *storage engine*:  
+
+- **InnoDB (transactional)**:  
+  - `COUNT(*)` and `COUNT(1)` both perform a full table scan (`O(N)`) to count rows (no `WHERE` clause) or filtered rows (with `WHERE`). They’re *equally efficient*.  
+  - `COUNT(column)` counts non-`NULL` values in `column` — slower, as it checks each row.  
+  - **Pro Tip**: Use secondary indexes for `COUNT(*)` — InnoDB automatically picks the smallest secondary index (smaller than the primary key), reducing I/O.  
+
+- **MyISAM (non-transactional)**:  
+  Maintains a `row_count` meta field, so `COUNT(*)` runs in `O(1)` (no scan needed).  
+
+
+### `LIMIT 1` for Query Speed  
+Add `LIMIT 1` when you know a query returns one row (e.g., unique indexed columns). The database stops scanning once it finds the first match, reducing work. Example:  
+```sql
+-- Stops after finding the first "LeBron James"
+SELECT * FROM players WHERE name = 'LeBron James' LIMIT 1;
+```  
+
+
+### `ORDER BY` and Indexes  
+`ORDER BY` uses two sorting methods:  
+- **Index Sort**: Leverages an index’s inherent order (no extra sorting). Fast.  
+- **FileSort**: Sorts in memory (or disk, for large datasets). Slow.  
+
+To optimize:  
+- Use indexes on `ORDER BY` columns. For `WHERE col1 = X ORDER BY col2`, use a composite index `(col1, col2)`.  
+- Use `EXPLAIN` to check if `ORDER BY` uses an index (look for `Using filesort` in the output).  
+
+
+### `IN` vs. `EXISTS`: Small Table Drives Large Table  
+Choose based on **table size** (small table drives large table for efficiency):  
+- `IN` is better when the subquery table (e.g., `B`) is smaller:  
+  ```sql
+  SELECT * FROM A WHERE id IN (SELECT id FROM B); -- B is small
+  ```  
+- `EXISTS` is better when the outer table (e.g., `A`) is smaller:  
+  ```sql
+  SELECT * FROM A WHERE EXISTS (SELECT 1 FROM B WHERE B.id = A.id); -- A is small
+  ```  
+
+
+## Part 3: Stored Procedures — Reusable SQL Logic  
+
+Stored procedures bundle SQL and control flow into reusable units. Let’s break down creation, parameters, and flow control.  
+
+
+### Creating a Stored Procedure  
+Use `CREATE PROCEDURE` to define logic. Example: A procedure to calculate `1 + 2 + ... + n`:  
+```sql
+DELIMITER // -- Temporarily change delimiter (MySQL CLI)
+CREATE PROCEDURE add_num(IN n INT)
+BEGIN
+    DECLARE i INT DEFAULT 1;
+    DECLARE total INT DEFAULT 0;
+    WHILE i &lt;= n DO
+        SET total = total + i;
+        SET i = i + 1;
+    END WHILE;
+    SELECT total;
+END //
+DELIMITER ; -- Reset delimiter
+
+-- Call the procedure
+CALL add_num(50); -- Returns 1275
+```  
+
+
+### Parameter Types: `IN`, `OUT`, `INOUT`  
+- `IN`: Input only (passed in, not modified outside the procedure).  
+- `OUT`: Output only (modified in the procedure, returned to the caller).  
+- `INOUT`: Input and output (passed in, modified, and returned).  
+
+Example: Get stats for NBA players in a position:  
+```sql
+CREATE PROCEDURE get_player_stats(
+    OUT max_height FLOAT,
+    OUT min_age INT,
+    IN position VARCHAR(50)
+)
+BEGIN
+    SELECT MAX(height), MIN(age) 
+    INTO max_height, min_age 
+    FROM players 
+    WHERE position = position;
+END;
+
+-- Call and retrieve results
+CALL get_player_stats(@max_h, @min_a, 'Forward');
+SELECT @max_h, @min_a;
+```  
+
+```mermaid
+flowchart TB
+    IN[IN: Input only] --&gt; Proc
+    OUT[OUT: Output only] --> Proc
+    INOUT[INOUT: Input + Output] --> Proc
+    Proc[Stored Procedure]
+```  
+
+
+### Flow Control in Stored Procedures  
+Use these to handle complex logic:  
+- `IF...THEN...ELSE`: Conditional branching.  
+- `CASE`: Multi-branch conditionals.  
+- `WHILE...DO...END WHILE`: Pre-check loop.  
+- `REPEAT...UNTIL...END REPEAT`: Post-check loop.  
+
+
+## Part 4: Table Joins in SQL92  
+
+SQL’s power lies in joining tables. SQL92 (a legacy standard) defines join types like *cartesian product*, *equijoins*, and *outer joins*.  
+
+
+### SQL Standards: SQL92 vs. SQL99  
+- **SQL92**: Concise but verbose for complex joins. Uses `WHERE` for conditions.  
+- **SQL99**: More readable, uses `JOIN...ON` syntax (modern best practice).  
+
+
+### SQL92 Join Types  
+
+#### 1. Cartesian Product (Cross Join)  
+Combines all rows from two tables. Use sparingly (generates `rows(A) * rows(B)` results):  
+```sql
+-- 37 players * 3 teams = 111 rows
+SELECT * FROM players, teams;
+```  
+
+
+#### 2. Equijoin  
+Joins tables on matching column values (e.g., `team_id`):  
+```sql
+-- Alias tables for readability
+SELECT p.player_name, t.team_name 
+FROM players AS p, teams AS t 
+WHERE p.team_id = t.team_id;
+```  
+
+
+#### 3. Non-Equijoin  
+Joins on non-equal conditions (e.g., range checks). Example: Map player heights to height grades:  
+```sql
+SELECT p.player_name, h.height_level 
+FROM players AS p, height_grades AS h 
+WHERE p.height BETWEEN h.low AND h.high;
+```  
+
+
+#### 4. Outer Joins (Left/Right)  
+Include rows from one table even if there’s no match in the other:  
+- **Left Outer Join**: Keep all rows from the left table:  
+  ```sql
+  -- SQL92 syntax (rarely used today)
+  SELECT * FROM players, teams 
+  WHERE players.team_id = teams.team_id(+); -- (+) marks the "optional" table
+  ```  
+- **Right Outer Join**: Keep all rows from the right table:  
+  ```sql
+  SELECT * FROM players, teams 
+  WHERE players.team_id(+) = teams.team_id;
+  ```  
+
+
+#### 5. Self-Join  
+Join a table to itself. Example: Find players taller than “LeBron James”:  
+```sql
+SELECT b.player_name, b.height 
+FROM players AS a, players AS b 
+WHERE a.player_name = 'LeBron James' AND a.height < b.height;
+```  
+
+
+```mermaid
+mindmap
+    root((SQL92 Joins))
+        笛卡尔积(Cross Join)
+        等值连接(Equijoin)
+        非等值连接(Non-Equijoin)
+        外连接(Outer Join)
+        自连接(Self-Join)
+```  
+
+
+## Final Thoughts  
+
+Mastering SQL requires understanding storage architectures, query optimization, stored procedures, and joins. Use this guide to:  
+- Choose the right storage model for your workload (OLTP vs. OLAP).  
+- Optimize `COUNT()`, `LIMIT`, and `ORDER BY` for speed.  
+- Automate workflows with stored procedures.  
+- Leverage joins to combine data across tables.  
+
+Stay tuned for advanced SQL topics — and keep practicing these fundamentals in your projects!

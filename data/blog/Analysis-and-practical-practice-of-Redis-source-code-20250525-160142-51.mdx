@@ -1,0 +1,265 @@
+---
+title: "Redis Internals Unveiled: Sentinel Failover, Sorted Set Design, and Source Code Insights"
+date: "2024-10-01"
+tags: ["Redis", "Sentinel", "Sorted Set", "Distributed Systems", "Data Structures"]
+series: "Redis Internals Deep Dive"
+categories: "backend"
+summary: "Explore Redis's Sentinel failover mechanism, Sorted Set's dual-index architecture, and lessons from studying its source code. Learn how Sentinel uses Raft-like voting for leader election, how Sorted Sets combine skip lists and hash tables for performance, and best practices for mastering complex systems through source code."
+images:
+  [
+    "/static/images/banners/34.jpeg",
+  ]
+authors: ["default"]
+---
+
+Redis is a cornerstone of modern backend infrastructure, powering caching, real-time analytics, and distributed systems. Beyond its user-facing commands, Redis’s internal design reveals engineering brilliance—from Sentinel’s fault tolerance to Sorted Sets’ performance-optimized data structures. In this guide, we dissect three critical aspects of Redis: **Sentinel’s failover and leader election**, **Sorted Set’s dual-index architecture**, and **key lessons from studying Redis’s source code**.  
+
+
+### Part 1: Sentinel’s Fault Tolerance and Leader Election  
+
+Redis Sentinel ensures high availability by automating failover when a master node fails. Let’s break down how Sentinel determines a master’s "objective down" state and elects a leader to orchestrate recovery.  
+
+
+#### 1.1 Objective Down (ODown) Detection  
+
+Sentinel marks a master as *objectively down* when a quorum of Sentinels agree it’s unavailable. Here’s how the `sentinelCheckObjectivelyDown` function works:  
+
+- **Subjective Down (SDown) Prerequisite**: A Sentinel first marks a master as *subjectively down* (`SRI_S_DOWN` flag) via `sentinelCheckSubjectivelyDown`.  
+- **Quorum of Sentinels**: The function checks other Sentinels monitoring the same master (stored in `master->sentinels`, a hash table of `sentinelRedisInstance`). For each Sentinel, it checks if the `SRI_MASTER_DOWN` flag is set.  
+- **Quorum Threshold**: If the number of Sentinels reporting SDown (`quorum`) meets or exceeds `master->quorum` (configured in `sentinel.conf`), the master is marked ODown (`SRI_O_DOWN` flag).  
+
+```c
+void sentinelCheckObjectivelyDown(sentinelRedisInstance *master) {
+    int quorum = 0;
+    if (master->flags & SRI_S_DOWN) {
+        quorum = 1; // Current Sentinel counts as 1
+        dictIterator *di = dictGetIterator(master->sentinels);
+        dictEntry *de;
+        while ((de = dictNext(di)) != NULL) {
+            sentinelRedisInstance *ri = dictGetVal(de);
+            if (ri->flags & SRI_MASTER_DOWN) quorum++;
+        }
+        dictReleaseIterator(di);
+        if (quorum >= master->quorum) {
+            master->flags |= SRI_O_DOWN;
+            master->o_down_since_time = mstime();
+            sentinelEvent(LL_WARNING, "+odown", master, ...);
+        }
+    }
+}
+```  
+
+```mermaid
+flowchart LR
+    A[Check SRI_S_DOWN (Subjective Down)] --> B[Initialize Quorum = 1]
+    B --> C[Iterate Over Master's Sentinels]
+    C --> D{Is Sentinel's SRI_MASTER_DOWN set?}
+    D -- Yes --> E[Increment Quorum]
+    D -- No --> C
+    E --> F{Quorum >= master->quorum?}
+    F -- Yes --> G[Mark ODown (SRI_O_DOWN)]
+    F -- No --> H[No ODown]
+```  
+
+
+#### 1.2 Inter-Sentinel Communication: `is-master-down-by-addr`  
+
+To gather other Sentinels’ SDown votes, Sentinel uses the `sentinelAskMasterStateToOtherSentinels` function, which sends the `SENTINEL is-master-down-by-addr` command. This command includes:  
+- Master’s IP/port  
+- Current epoch (for Raft-like voting)  
+- Sentinel ID (or `*` if no failover is in progress)  
+
+Other Sentinels process this command in `sentinelCommand`:  
+- Check if the master is marked SDown (`SRI_S_DOWN`) and is a master (`SRI_MASTER`).  
+- Return a 3-part response: SDown status (1/0), leader ID, and leader epoch.  
+
+```c
+void sentinelAskMasterStateToOtherSentinels(sentinelRedisInstance *master, int flags) {
+    dictIterator *di = dictGetIterator(master->sentinels);
+    while ((de = dictNext(di)) != NULL) {
+        sentinelRedisInstance *ri = dictGetVal(de);
+        redisAsyncCommand(ri->link->cc, sentinelReceiveIsMasterDownReply, ri,
+            "SENTINEL is-master-down-by-addr %s %d %llu %s",
+            master->addr->ip, master->addr->port,
+            sentinel.current_epoch,
+            (master->failover_state > SENTINEL_FAILOVER_STATE_NONE) ? sentinel.myid : "*");
+    }
+    dictReleaseIterator(di);
+}
+```  
+
+The response is handled by `sentinelReceiveIsMasterDownReply`, which sets `SRI_MASTER_DOWN` for Sentinels that reported SDown.  
+
+
+#### 1.3 Leader Election with Raft-like Voting  
+
+When a master is ODown, Sentinels elect a leader to perform failover via `sentinelVoteLeader`, following Raft protocol principles:  
+
+- **Epochs as Term Numbers**: Epochs track voting rounds (like Raft’s terms). A higher epoch invalidates older votes.  
+- **Majority Vote**: A Sentinel becomes leader if it gains votes from a majority of Sentinels and meets the `quorum` threshold.  
+
+```c
+sds sentinelVoteLeader(sentinelRedisInstance *master, uint64_t req_epoch, sds req_runid, uint64_t *leader_epoch) {
+    if (req_epoch > sentinel.current_epoch) {
+        sentinel.current_epoch = req_epoch;
+        sentinelEvent(LL_WARNING, "+new-epoch", master, "%llu", sentinel.current_epoch);
+    }
+    if (master->leader_epoch &lt; req_epoch && sentinel.current_epoch &lt;= req_epoch) {
+        sdsfree(master-&gt;leader);
+        master-&gt;leader = sdsnew(req_runid);
+        master->leader_epoch = sentinel.current_epoch;
+    }
+    return master->leader ? sdsnew(master->leader) : NULL;
+}
+```  
+
+```mermaid
+sequenceDiagram
+    participant S1 as Sentinel 1 (Candidate)
+    participant S2 as Sentinel 2 (Follower)
+    participant S3 as Sentinel 3 (Follower)
+    S1->>S2: SENTINEL is-master-down-by-addr (req_epoch=5, id=S1)
+    S2->>S2: Check req_epoch > current_epoch → update epoch to 5
+    S2->>S2: Set leader to S1, leader_epoch=5
+    S2->>S1: Reply (isdown=1, leader=S1, epoch=5)
+    S1->>S3: SENTINEL is-master-down-by-addr (req_epoch=5, id=S1)
+    S3->>S3: Check req_epoch > current_epoch → update epoch to 5
+    S3->>S3: Set leader to S1, leader_epoch=5
+    S3->>S1: Reply (isdown=1, leader=S1, epoch=5)
+    S1->>S1: Count votes (S2 + S3 + self = 3 ≥ quorum=2) → become leader
+```  
+
+
+### Part 2: Sorted Set’s Dual-Index Architecture  
+
+Redis Sorted Sets (ZSETs) support O(1) score lookups (via `ZSCORE`) and O(logN) range queries (via `ZRANGEBYSCORE`) by combining **hash tables** and **skip lists**.  
+
+
+#### 2.1 The `zset` Structure  
+
+A ZSET is defined as:  
+```c
+typedef struct zset {
+    dict *dict;   // Maps element → score (O(1) lookups)
+    zskiplist *zsl; // Sorted by score (O(logN) range queries)
+} zset;
+```  
+
+- **Hash Table (`dict`)**: Keys are elements (SDS strings), values are pointers to their scores in the skip list.  
+- **Skip List (`zsl`)**: Nodes are sorted by score (and lex order for equal scores), enabling efficient range queries.  
+
+
+#### 2.2 Skip List Design  
+
+A skip list is a layered linked list where higher layers have fewer nodes, enabling logarithmic-time searches.  
+
+##### Skip List Node (`zskiplistNode`)  
+```c
+typedef struct zskiplistNode {
+    sds ele;          // Element (SDS string)
+    double score;     // Sorting key
+    struct zskiplistNode *backward; // Previous node (for reverse traversal)
+    struct zskiplistLevel {
+        struct zskiplistNode *forward; // Next node in this level
+        unsigned long span;            // Nodes skipped between forward pointers
+    } level[];        // Dynamic array of levels
+} zskiplistNode;
+```  
+
+##### Skip List (`zskiplist`)  
+```c
+typedef struct zskiplist {
+    zskiplistNode *header, *tail; // Head and tail nodes
+    unsigned long length;         // Number of nodes
+    int level;                    // Maximum level of nodes
+} zskiplist;
+```  
+
+##### Random Level Generation  
+Nodes have a random number of levels (up to 64) to avoid rebalancing overhead:  
+```c
+#define ZSKIPLIST_MAXLEVEL 64
+#define ZSKIPLIST_P 0.25
+int zslRandomLevel(void) {
+    int level = 1;
+    while ((random() & 0xFFFF) &lt; (ZSKIPLIST_P * 0xFFFF))
+        level++;
+    return level &lt; ZSKIPLIST_MAXLEVEL ? level : ZSKIPLIST_MAXLEVEL;
+}
+```  
+
+```mermaid
+flowchart TB
+    H[Header] --&gt;|Level 2| N33[33]
+    N33 --&gt;|Level 2| T[Tail]
+    H -->|Level 1| N11[11]
+    N11 -->|Level 1| N33
+    N33 -->|Level 1| T
+    H -->|Level 0| N3[3]
+    N3 -->|Level 0| N11
+    N11 -->|Level 0| N23[23]
+    N23 -->|Level 0| N33
+    N33 -->|Level 0| N42[42]
+    N42 -->|Level 0| N51[51]
+    N51 -->|Level 0| N62[62]
+    N62 -->|Level 0| T
+```  
+
+
+#### 2.3 Synchronizing Hash Table and Skip List  
+
+The `zsetAdd` function ensures both structures stay in sync:  
+1. **Insert New Element**: If the element isn’t in `dict`, add it to both `dict` (key=ele, value=&score) and `zsl` (via `zslInsert`).  
+2. **Update Score**: If the element exists, update the skip list node’s score (`zslUpdateScore`) and point `dict`’s value to the new score.  
+
+```c
+int zsetAdd(robj *zobj, sds ele, double score, int *flags, double *newscore) {
+    if (zobj->encoding == OBJ_ENCODING_SKIPLIST) {
+        zset *zs = zobj->ptr;
+        dictEntry *de = dictFind(zs->dict, ele);
+        if (de) {
+            double curscore = *(double*)dictGetVal(de);
+            if (score == curscore) {
+                *flags |= ZADD_NOP;
+                return 1;
+            }
+            zskiplistNode *znode = zslUpdateScore(zs->zsl, curscore, ele, score);
+            dictGetVal(de) = &znode->score; // Update dict to point to new score
+            *newscore = score;
+            return 1;
+        } else {
+            zskiplistNode *znode = zslInsert(zs->zsl, score, ele);
+            dictAdd(zs->dict, ele, &znode->score); // Add to both structures
+            return 1;
+        }
+    }
+    // ... handle ziplist encoding (omitted for brevity)
+}
+```  
+
+
+### Part 3: Lessons from Studying Redis Source Code  
+
+Beyond technical details, Redis’s source code teaches broader lessons for developers:  
+
+
+#### 3.1 Evolve Your Knowledge System  
+- **Theory → Practice**: Concepts like inter-process communication (e.g., Redis uses unnamed pipes for parent-child communication) gain new depth when seen in production code.  
+- **Data Structure Tradeoffs**: Redis optimizes for real-world constraints (e.g., Sorted Sets use skip lists + hash tables instead of pure trees for simpler implementation and better performance).  
+
+
+#### 3.2 Strengthen Your Willpower  
+- **Break Down Complexity**: Tackle large codebases by focusing on key components (e.g., start with Sentinel’s `sentinelHandleRedisInstance` or ZSET’s `zsetAdd`).  
+- **Embrace Iteration**: Accept that understanding comes incrementally—revist code after building related projects (e.g., a distributed system or custom data structure).  
+
+
+#### 3.3 Adopt Iterative Learning  
+- **Cycle of Mastery**: Learn → Build → Relearn. For example, implementing a caching layer might reveal new insights into Redis’s eviction policies or network layer.  
+- **Stay Humble**: Recognize that expertise is a journey—Redis’s authors continuously optimize, and so should you.  
+
+
+### Conclusion  
+
+Redis’s internals exemplify engineering excellence: Sentinel’s Raft-like failover ensures reliability, Sorted Sets’ dual-index design balances performance tradeoffs, and the source code itself is a masterclass in system design. By studying Redis, you not only master a critical tool but also develop the mindset to tackle complex systems—whether debugging distributed workflows, optimizing data structures, or simply growing as an engineer.  
+
+Keep exploring, keep building, and keep learning from the best code out there.

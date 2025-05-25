@@ -1,0 +1,272 @@
+---
+title: "Mastering Data Visualization: Canvas, Functional Programming, and Iterative Workflows"
+date: "2024-09-25"
+tags: ["Canvas", "JavaScript", "Functional Programming", "Data Visualization"]
+series: "Learn from Yue Ying and visualize"
+categories: "frontend"
+summary: "Explore Canvas for rendering, functional programming for clean code, and iterative data visualization workflows. Build a hierarchy graph, understand pure functions, and master data-driven design."
+images:
+  [
+    '/static/images/banners/75.jpeg',
+  ]
+authors: ['default']
+---
+
+Visualization is a cornerstone of modern web development, enabling developers to transform raw data into intuitive, interactive experiences. In this guide, we’ll bridge three critical areas: **Canvas for rendering graphics**, **functional programming for maintainable code**, and **iterative workflows for data-driven design**. Whether you’re building dashboards, interactive charts, or complex visualizations, these techniques will empower you to create efficient, scalable solutions.  
+
+
+### Part 1: Canvas Fundamentals for Visualization  
+
+Canvas is a powerful HTML5 element for rendering 2D graphics, ideal for data visualization due to its performance and flexibility. Let’s break down its core concepts.  
+
+
+#### 1. Canvas Element & Coordinate System  
+The `<canvas>` element acts as a drawing surface. Unlike CSS dimensions, the `width`/`height` attributes define the **drawing context size** (pixel grid), while CSS controls the **display size** (scaling). This separation ensures consistent coordinates across devices.  
+
+```html
+<!-- HTML: Define a 512x512 drawing surface -->
+<canvas id="myCanvas" width="512" height="512"></canvas>
+
+<!-- CSS: Scale display (optional) -->
+<style>
+  canvas { width: 256px; height: 256px; }
+</style>
+```  
+
+In JavaScript, access the 2D context to draw:  
+```javascript
+const canvas = document.getElementById('myCanvas');
+const ctx = canvas.getContext('2d');
+```  
+
+
+#### 2. Coordinate System  
+Canvas uses a **top-left origin** (`(0,0)`), with the y-axis pointing downward (opposite of Cartesian coordinates). For a 512×512 canvas, the bottom-right corner is `(512, 512)`. This impacts animations (e.g., a projectile’s arc appears downward-curved).  
+
+
+#### 3. Drawing Shapes: Rectangles & Transforms  
+To draw a centered 100×100 red square, use `rect()`, `fillStyle`, and transforms:  
+
+```javascript
+const rectSize = [100, 100];
+const centerX = canvas.width / 2;
+const centerY = canvas.height / 2;
+
+// Method 1: Adjust coordinates directly
+ctx.fillStyle = 'red';
+ctx.beginPath();
+ctx.rect(centerX - rectSize[0]/2, centerY - rectSize[1]/2, ...rectSize);
+ctx.fill();
+
+// Method 2: Use translate() for transforms
+ctx.save(); // Save current drawing state
+ctx.translate(-rectSize[0]/2, -rectSize[1]/2);
+ctx.rect(centerX, centerY, ...rectSize);
+ctx.fill();
+ctx.restore(); // Restore state after drawing
+```  
+
+
+#### 4. Building a Hierarchy Graph with Canvas  
+Visualize hierarchical data (e.g., US states and cities) using D3.js for data transformation and Canvas for rendering.  
+
+**Step 1: Load & Transform Data**  
+Use D3’s `hierarchy()` to process JSON data (adapted to US geography):  
+```json
+{
+  "name": "USA",
+  "children": [
+    { 
+      "name": "California", 
+      "children": [{"name": "Los Angeles"}, {"name": "San Francisco"}] 
+    },
+    { 
+      "name": "Texas", 
+      "children": [{"name": "Houston"}, {"name": "Dallas"}] 
+    }
+  ]
+}
+```  
+
+Transform data into circles with `d3.pack()`:  
+```javascript
+const data = await (await fetch('data/us-hierarchy.json')).json();
+const root = d3.hierarchy(data)
+  .sum(d => 1) // Count nodes in each hierarchy level
+  .sort((a, b) => b.value - a.value); // Sort nodes by size
+
+const pack = d3.pack()
+  .size([1600, 1600])
+  .padding(3); // Add space between circles
+
+const nodes = pack(root);
+```  
+
+**Step 2: Render with Canvas**  
+Draw circles recursively, adding text for leaf nodes (cities):  
+```javascript
+const TAU = 2 * Math.PI;
+
+function drawNode(ctx, node) {
+  ctx.fillStyle = `rgba(0, 0, 0, 0.2)`;
+  ctx.beginPath();
+  ctx.arc(node.x, node.y, node.r, 0, TAU);
+  ctx.fill();
+
+  if (node.children) {
+    node.children.forEach(child => drawNode(ctx, child));
+  } else {
+    // Draw city name at the circle’s center
+    ctx.fillStyle = 'white';
+    ctx.font = '1.5rem Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText(node.data.name, node.x, node.y);
+  }
+}
+
+drawNode(ctx, nodes);
+```  
+
+
+#### 5. Pros & Cons of Canvas  
+- **Pros**: High performance for complex graphics; direct control over rendering.  
+- **Cons**: No built-in DOM-like element access (interactivity requires manual collision detection).  
+
+
+### Part 2: Functional Programming for Cleaner Code  
+
+Functional programming (FP) emphasizes **pure functions**, **declarative code**, and **process abstraction**. Let’s apply FP to visualization tasks.  
+
+
+#### 1. Imperative vs. Declarative Code  
+- **Imperative** (focuses on *how*): Uses loops/side effects.  
+  ```javascript
+  let list = [1, 2, 3, 4];
+  let doubled = [];
+  for (let i = 0; i < list.length; i++) {
+    doubled.push(list[i] * 2);
+  }
+  ```  
+- **Declarative** (focuses on *what*): Uses pure functions.  
+  ```javascript
+  const double = x => x * 2;
+  const doubled = [1, 2, 3, 4].map(double);
+  ```  
+
+
+#### 2. Pure Functions  
+A pure function:  
+- Depends *only* on inputs (no external state).  
+- Has *no side effects* (doesn’t modify external state).  
+
+Example:  
+```javascript
+// Pure: Depends only on x, y
+const add = (x, y) => x + y;
+
+// Impure: Depends on DOM (external state)
+const getElement = (id) => document.getElementById(id);
+```  
+
+**Benefits of pure functions**:  
+- Easy to test (no setup/teardown).  
+- Safe for parallel execution (no shared state).  
+- Self-contained bugs (no side-effect sprawl).  
+
+
+#### 3. Higher-Order Functions (HOFs) & Decorators  
+HOFs accept or return functions. Use them to abstract repetitive logic.  
+
+**Example: Batch Processing**  
+Create a `batch` HOF to apply a function to arrays or single items:  
+```javascript
+const batch = (fn) => (target, ...args) => {
+  if (Array.isArray(target)) {
+    return target.map(item => fn(item, ...args));
+  }
+  return fn(target, ...args);
+};
+
+// Use case: Batch style updates
+const setColor = (el, color) => { el.style.color = color; };
+const setColors = batch(setColor);
+
+// Apply to a single element or array
+setColors(document.getElementById('btn'), 'red');
+setColors(document.querySelectorAll('p'), 'blue');
+```  
+
+**Example: Deprecation Warning Decorator**  
+Wrap legacy functions to warn users:  
+```javascript
+const deprecate = (fn, oldApi, newApi) => (...args) => {
+  console.warn(`${oldApi} is deprecated. Use ${newApi} instead.`);
+  return fn(...args);
+};
+
+// Decorate a legacy function
+const oldChart = () => { /* Legacy implementation */ };
+const newChart = deprecate(oldChart, 'oldChart', 'newChart');
+```  
+
+
+#### 4. Process Abstraction  
+FP excels at **abstracting processes** (not just data). For example, D3’s `parametric()` function (from the course) generates parametric curves by abstracting the sampling process:  
+```javascript
+const parametric = (xFunc, yFunc) => (start, end, segments = 100, ...args) => {
+  const points = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = start + (end - start) * (i / segments);
+    points.push([xFunc(t, ...args), yFunc(t, ...args)]);
+  }
+  return { draw: (ctx) => points.forEach(([x, y]) => ctx.plot(x, y)) };
+};
+
+// Use to generate a sine wave
+const sineX = t => t;
+const sineY = t => Math.sin(t);
+const sineCurve = parametric(sineX, sineY)(0, 2 * Math.PI, 100);
+sineCurve.draw(ctx);
+```  
+
+
+### Part 3: Iterative Data Visualization Workflow  
+
+Effective visualization requires iterating on four key questions:  
+
+```mermaid
+flowchart LR
+    A[What data do you have?] --> B[What do you want to learn?]
+    B --> C[Which visualization to use?]
+    C --> D[What does it show? Is it meaningful?]
+    D --> A
+```  
+
+
+#### 1. Analyze Your Data  
+Start by understanding data structure (e.g., time series, hierarchies, geospatial). For GitHub contribution data, raw logs might include timestamps, authors, and repos—transform these into daily/weekly summaries.  
+
+
+#### 2. Define Insights  
+Ask: *What story does the data tell?* For GitHub data, you might want to show “most active contributors per repo” or “weekly commit trends.”  
+
+
+#### 3. Choose Visual Encoding  
+Map data to visual properties (size, color, position). For “contributors per repo,” use a treemap (larger rectangles = more contributors) or a bar chart.  
+
+
+#### 4. Validate & Iterate  
+After rendering, check for patterns (e.g., spikes in commits) or anomalies (e.g., unexpected low activity). Refine the visualization (e.g., adjust scales, add annotations) to clarify insights.  
+
+
+### Final Thoughts  
+
+Combining **Canvas** for high-performance rendering, **functional programming** for maintainable code, and **iterative workflows** for data-driven design creates a robust foundation for web visualization. Practice by:  
+- Extending the Canvas hierarchy graph with interactive hover effects (use `ctx.isPointInPath()` for collision detection).  
+- Refactoring imperative code to use HOFs and pure functions.  
+- Applying the iterative workflow to a personal dataset (e.g., fitness tracking, sales data).  
+
+Visualization is equal parts art and engineering—master these techniques to turn raw data into compelling stories.  
+
+
+*Explore the [full Canvas hierarchy graph code](https://github.com/akira-cn/graphics/tree/master/canvas/hierarchy) and experiment with functional programming patterns in your projects!*

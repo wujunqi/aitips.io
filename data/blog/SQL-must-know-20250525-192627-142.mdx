@@ -1,0 +1,327 @@
+---
+title: "SQL Optimization: Indexing, SELECT Queries, and Built-in Functions"
+date: "2025-05-25"
+tags: ["SQL", "Database Optimization", "Indexing", "Query Performance"]
+series: "SQL must know"
+categories: "backend"
+summary: "Learn how to optimize SQL performance with indexing best practices, master SELECT query fundamentals, and leverage built-in functions—with practical examples using League of Legends champion data."
+images:
+  [
+    "/static/images/banners/93.jpeg",
+  ]
+authors: ["default"]
+---
+
+SQL is the backbone of data-driven applications, but writing efficient queries requires mastering three critical areas: **indexing**, **SELECT query structure**, and **built-in functions**. In this guide, we’ll break down best practices for each, using relatable examples with a *League of Legends* champion dataset (a popular North American game) to illustrate key concepts. Whether you’re optimizing query speed, refining result sets, or transforming data, these techniques will help you write production-ready SQL.  
+
+
+## Indexing for Performance: When to Create (and Avoid) Indexes  
+Indexes are database superpowers—they speed up queries by reducing full table scans. But misusing them slows down writes and wastes resources. Let’s demystify when to use, avoid, and troubleshoot indexes.  
+
+
+### When to Create Indexes  
+Indexes shine in these scenarios:  
+
+1. **Unique Constraints (e.g., Usernames/IDs)**  
+   Enforce uniqueness with `UNIQUE` or `PRIMARY KEY` indexes. For a `product_reviews` table, a `customer_id` with unique values benefits from a unique index.  
+
+2. **Frequent `WHERE` Conditions**  
+   In large tables, index columns used in `WHERE` clauses. For example, querying reviews by `customer_id`:  
+   ```sql
+   -- Slow without index: full table scan
+   SELECT review_id, product_id, review_text 
+   FROM product_reviews 
+   WHERE customer_id = 12345;
+
+   -- Fast with index: index lookup
+   CREATE INDEX idx_customer_id ON product_reviews(customer_id);
+   ```  
+   Benchmark: A 1M-row table saw query time drop from 0.7s to 0.05s with this index.  
+
+3. **`GROUP BY`/`ORDER BY` Columns**  
+   Indexes optimize sorting and grouping. For `GROUP BY customer_id` in `product_reviews`:  
+   ```sql
+   -- Slow without index: 1.6s for 100 rows
+   SELECT customer_id, COUNT(*) AS num 
+   FROM product_reviews 
+   GROUP BY customer_id 
+   LIMIT 100;
+
+   -- Fast with index: 0.04s (40x faster)
+   CREATE INDEX idx_customer_id ON product_reviews(customer_id);
+   ```  
+   For combined `GROUP BY` and `ORDER BY`, use **composite indexes** (e.g., `(customer_id, review_date)`). Order matters—match the query’s logical flow (group first, then sort).  
+
+4. **`UPDATE`/`DELETE` `WHERE` Clauses**  
+   Indexes speed up locating rows for modification. For updating a review’s product ID:  
+   ```sql
+   -- Slow without index: 1.2s
+   UPDATE product_reviews 
+   SET product_id = 9876 
+   WHERE review_text = 'excellent product!';
+
+   -- Fast with index: 0.1s (12x faster)
+   CREATE INDEX idx_review_text ON product_reviews(review_text);
+   ```  
+
+5. **`DISTINCT` Columns**  
+   Indexes accelerate deduplication. For unique `customer_id` values in `product_reviews`:  
+   ```sql
+   -- Slow without index: 2.3s
+   SELECT DISTINCT customer_id 
+   FROM product_reviews;
+
+   -- Fast with index: 0.6s (4x faster)
+   CREATE INDEX idx_customer_id ON product_reviews(customer_id);
+   ```  
+
+6. **Joins Between Tables**  
+   Index join columns (e.g., `customer_id` in `product_reviews` and `customers` tables). Ensure column types match (both `INT`). Limit joins to ≤3 tables to avoid exponential slowdowns.  
+
+
+### When to Avoid Indexes  
+Skip indexing in these cases:  
+- **Unused Columns**: If a column never appears in `WHERE`, `GROUP BY`, or `JOIN` clauses, indexing wastes space.  
+- **Small Tables (&lt;1,000 Rows)**: Indexes add overhead with minimal speed gain (e.g., a 100-row table’s query time barely changes).  
+- **High Duplication (e.g., Gender)**: Columns with few unique values (e.g., a `gender` column with 90% "Male") won’t benefit—indexes thrive on *selectivity*.  
+- **Frequently Updated Columns**: Indexes require maintenance during `UPDATE`/`DELETE`. Too many indexes on a column updated 100x/sec cripples write performance.  
+
+
+### When Indexes Fail (And How to Fix It)  
+Indexes don’t always work—here’s why (and how to fix it):  
+
+```mermaid
+mindmap
+    root((Index Failure Scenarios))
+        Expressions on Index Columns
+        Functions on Index Columns
+        OR with Mixed Indexing
+        LIKE '%...'
+        NULL Values in Index Columns
+        Composite Index Leftmost Violation
+```  
+
+1. **Expressions on Index Columns**  
+   ```sql
+   -- Index fails: Arithmetic on `review_id`
+   EXPLAIN SELECT review_id, customer_id 
+   FROM product_reviews 
+   WHERE review_id + 1 = 900001;
+
+   -- Fix: Rewrite to avoid expressions
+   SELECT review_id, customer_id 
+   FROM product_reviews 
+   WHERE review_id = 900000;
+   ```  
+
+2. **Functions on Index Columns**  
+   ```sql
+   -- Index fails: `SUBSTRING` on `review_text`
+   EXPLAIN SELECT review_id, customer_id 
+   FROM product_reviews 
+   WHERE SUBSTRING(review_text, 1, 3) = 'abc';
+
+   -- Fix: Use prefix `LIKE` (index-friendly)
+   SELECT review_id, customer_id 
+   FROM product_reviews 
+   WHERE review_text LIKE 'abc%';
+   ```  
+
+3. **`OR` with Mixed Indexing**  
+   ```sql
+   -- Index fails: One column indexed, the other not
+   EXPLAIN SELECT review_id, customer_id 
+   FROM product_reviews 
+   WHERE review_id = 900001 OR review_text = 'abc123';
+
+   -- Fix: Index both columns (or use a composite index)
+   CREATE INDEX idx_review_text ON product_reviews(review_text);
+   ```  
+
+4. **`LIKE '%...'` (Trailing Wildcard)**  
+   ```sql
+   -- Index fails: `%` at the start prevents index use
+   EXPLAIN SELECT review_id, customer_id 
+   FROM product_reviews 
+   WHERE review_text LIKE '%abc';
+
+   -- Fix: Avoid prefix wildcards, or use full-text search
+   ```  
+
+5. **`NULL` Values in Index Columns**  
+   MySQL struggles with `NULL` in indexes. Define columns as `NOT NULL` (e.g., `INT DEFAULT 0`, `VARCHAR DEFAULT ''`).  
+
+6. **Composite Indexes: Leftmost Principle**  
+   A composite index `(A, B, C)` only works for `A`, `A&B`, or `A&B&C`—not `B` or `C` alone. Match query columns to the index’s left-to-right order.  
+
+
+## Mastering SELECT Queries: Syntax, Sorting, and Efficiency  
+The `SELECT` statement is SQL’s workhorse. Let’s break down its syntax, optimization tricks, and execution logic.  
+
+
+### SELECT Basics: Columns, Aliases, and Constants  
+Retrieve data with precision:  
+
+- **Specific Columns**:  
+  ```sql
+  -- Retrieve champion name and max health (League of Legends dataset)
+  SELECT name, hp_max 
+  FROM champions;
+  ```  
+
+- **All Columns (`SELECT *`)**:  
+  Use sparingly! `SELECT *` transfers all columns (even unused ones), increasing network latency. Safe for prototyping, but avoid in production.  
+
+- **Aliases**:  
+  Simplify column/table names:  
+  ```sql
+  SELECT name AS champion, hp_max AS max_health 
+  FROM champions;
+  ```  
+
+- **Constants**:  
+  Add static values (e.g., a game name):  
+  ```sql
+  SELECT 'League of Legends' AS game, name 
+  FROM champions;
+  ```  
+
+- **`DISTINCT`**:  
+  Deduplicate values (e.g., unique attack ranges):  
+  ```sql
+  SELECT DISTINCT attack_range 
+  FROM champions; -- Returns 'Melee', 'Ranged'
+  ```  
+
+
+### Sorting Results with `ORDER BY`  
+Sort results by one or more columns:  
+
+- **Single Column**:  
+  ```sql
+  -- Sort by max health (descending)
+  SELECT name, hp_max 
+  FROM champions 
+  ORDER BY hp_max DESC;
+  ```  
+
+- **Multi-Column**:  
+  Sort by `mp_max` (ascending) then `hp_max` (descending):  
+  ```sql
+  SELECT name, hp_max 
+  FROM champions 
+  ORDER BY mp_max, hp_max DESC;
+  ```  
+
+
+### Limiting Results with `LIMIT`  
+Reduce data transfer and speed up queries:  
+
+```sql
+-- Return top 5 champions by max health
+SELECT name, hp_max 
+FROM champions 
+ORDER BY hp_max DESC 
+LIMIT 5;
+```  
+
+Note: DBMS syntax varies (e.g., `TOP` in SQL Server, `FETCH FIRST` in DB2).  
+
+
+### SELECT Execution Order: Behind the Scenes  
+SQL doesn’t run in keyword order. The actual execution flow is:  
+`FROM` → `WHERE` → `GROUP BY` → `HAVING` → `SELECT` → `DISTINCT` → `ORDER BY` → `LIMIT`  
+
+Visualize this with a flowchart:  
+
+```mermaid
+flowchart LR
+    A[FROM&lt;br /&gt;(Joins, Cartesian Product)] --> B[WHERE&lt;br /&gt;(Filter Rows)]
+    B --> C[GROUP BY&lt;br /&gt;(Aggregate Groups)]
+    C --> D[HAVING&lt;br /&gt;(Filter Groups)]
+    D --> E[SELECT&lt;br /&gt;(Choose Columns)]
+    E --> F[DISTINCT&lt;br /&gt;(Remove Duplicates)]
+    F --> G[ORDER BY&lt;br /&gt;(Sort Results)]
+    G --> H[LIMIT&lt;br /&gt;(Restrict Rows)]
+```  
+
+Example:  
+```sql
+SELECT DISTINCT c.name, COUNT(*) AS num -- 5. Select + DISTINCT
+FROM champions c JOIN roles r ON c.id = r.champion_id -- 1. FROM (joins)
+WHERE c.release_year > 2020 -- 2. WHERE
+GROUP BY c.team_id -- 3. GROUP BY
+HAVING num > 2 -- 4. HAVING
+ORDER BY num DESC -- 6. ORDER BY
+LIMIT 2; -- 7. LIMIT
+```  
+
+
+## Leveraging SQL Built-in Functions  
+SQL functions transform and analyze data. We’ll cover four categories with *League of Legends* examples.  
+
+
+### Function Categories  
+SQL’s built-in functions fall into four types:  
+
+1. **Arithmetic Functions** (e.g., `ABS()`, `MOD()`, `ROUND()`):  
+   ```sql
+   -- Round attack growth to 1 decimal place
+   SELECT name, ROUND(attack_growth, 1) AS attack_growth_rounded 
+   FROM champions;
+   ```  
+
+2. **String Functions** (e.g., `CONCAT()`, `LENGTH()`, `LOWER()`):  
+   ```sql
+   -- Get length of champion names
+   SELECT CHAR_LENGTH(name) AS name_length, name 
+   FROM champions;
+   ```  
+
+3. **Date Functions** (e.g., `CURRENT_DATE()`, `EXTRACT()`, `DATE()`):  
+   ```sql
+   -- Extract release year of champions
+   SELECT name, EXTRACT(YEAR FROM release_date) AS release_year 
+   FROM champions 
+   WHERE release_date IS NOT NULL;
+   ```  
+
+4. **Conversion Functions** (e.g., `CAST()`, `COALESCE()`):  
+   ```sql
+   -- Convert to DECIMAL(8,2)
+   SELECT CAST(123.456 AS DECIMAL(8,2)) AS rounded_value; -- Returns 123.46
+   ```  
+
+
+### Practical Use Cases with Champion Data  
+- **Find the Tankiest Champion**:  
+  ```sql
+  SELECT name, hp_max 
+  FROM champions 
+  WHERE hp_max = (SELECT MAX(hp_max) FROM champions);
+  ```  
+
+- **Post-2016 Champions’ Avg Stats**:  
+  ```sql
+  SELECT AVG(hp_max), AVG(mp_max), MAX(attack_max) 
+  FROM champions 
+  WHERE DATE(release_date) > '2016-10-01';
+  ```  
+
+
+### Pitfalls of SQL Functions  
+- **Portability Issues**: Functions vary across DBMS (e.g., MySQL uses `CONCAT()`, PostgreSQL uses `||` for string concatenation).  
+- **Case Sensitivity**: MySQL is case-insensitive on Windows but case-sensitive on Linux for table/column names. Stick to:  
+  - Uppercase keywords/functions (e.g., `SELECT`, `MAX()`).  
+  - Lowercase table/column names (e.g., `champions`, `hp_max`).  
+
+
+## Conclusion  
+Mastering SQL requires balancing three pillars:  
+- **Indexes**: Speed up reads but slow down writes—use them strategically.  
+- **SELECT Queries**: Be precise with columns, sort intentionally, and limit results.  
+- **Functions**: Transform data efficiently, but mind DBMS differences.  
+
+Practice with real-world datasets (like *League of Legends* champions) to internalize these concepts. For further learning, experiment with `EXPLAIN` to debug query performance and test edge cases (e.g., `NULL` values, wildcard searches).  
+
+Remember: SQL is as much an art as a science—optimize for your specific use case!

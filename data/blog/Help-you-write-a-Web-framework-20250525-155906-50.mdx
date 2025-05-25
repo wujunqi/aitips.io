@@ -1,0 +1,296 @@
+---
+title: 'Building a Q&A Platform with Hade: Full-Stack Development, Testing, and Scaffolding'
+date: '2025-05-25'
+tags: ['Go', 'Hade', 'Web Framework', 'Unit Testing', 'Scaffolding']
+series: "Help you write a Web framework"
+categories: "backend"
+summary: 'Learn how to build a Q&A platform with the Hade Go web framework, implement unit testing best practices, and create a scaffolding tool to streamline project initialization.'
+images:
+  [
+    '/static/images/banners/42.jpeg',
+  ]
+authors: ['default']
+---
+
+## Introduction to Hade and This Guide  
+Hade is a custom Go web framework built around **Domain-Driven Design (DDD)** principles, offering a modular architecture and CLI toolchain to streamline development. In this guide, we’ll explore three key aspects of working with Hade:  
+
+1. Building a full-stack Q&A platform (inspired by platforms like Stack Overflow)  
+2. Implementing robust unit testing for Go services  
+3. Creating a scaffolding tool to automate project initialization  
+
+
+## Part 1: Building a Q&A Platform with Hade  
+Let’s create a Q&A platform to demonstrate Hade’s full-stack capabilities.  
+
+
+### 1.1 Core Requirements & Modules  
+A Q&A platform’s essential functionality relies on two modules:  
+
+
+#### User Module  
+Handles user registration, login, and authentication:  
+- **Registration**: Users submit credentials + email → backend sends a verification email → user clicks the link to complete registration.  
+- **Login**: Users authenticate with a token stored in cookies; all subsequent requests validate this token.  
+
+*mermaid sequenceDiagram for Registration:*  
+```mermaid
+sequenceDiagram
+    participant User as User
+    participant Frontend as Frontend (Browser)
+    participant Backend as Backend (Hade)
+    participant Email as Email Service
+
+    User->>Frontend: Enter username, password, email
+    Frontend->>Backend: Send pre-register request
+    Backend->>Email: Send verification email
+    Email->>User: Deliver verification email
+    User->>Frontend: Click verification link
+    Frontend->>Backend: Send verify request
+    Backend->>Backend: Validate request
+    Backend->>Frontend: Guide to login
+```  
+
+*mermaid sequenceDiagram for Login:*  
+```mermaid
+sequenceDiagram
+    participant User as User
+    participant Frontend as Frontend (Browser)
+    participant Backend as Backend (Hade)
+
+    User->>Frontend: Enter username & password
+    Frontend->>Backend: Send login request (with token)
+    Backend->>Backend: Verify token
+    Backend->>Frontend: Set token in cookie
+    Frontend->>Backend: Subsequent requests (with cookie)
+    Backend->>Backend: Validate cookie token
+    Backend->>Frontend: Allow/deny request
+```  
+
+
+#### Q&A Module  
+Manages questions and answers:  
+- Question list (sorted by last update)  
+- Question creation (title + content)  
+- Question details (with answers sorted by creation time)  
+
+
+### 1.2 Frontend Tech Stack  
+We use **Vue.js** (a popular frontend framework) with these tools:  
+- `webpack`: Bundles assets (HTML, CSS, JS).  
+- `Element UI`: UI component library for responsive designs.  
+- `vue-router`: Handles client-side routing (e.g., `/login`, `/questions`, `/create-question`).  
+- `vuex`: Manages global state (e.g., user sessions).  
+- `axios`: HTTP client for API requests (wrapped for centralized error handling).  
+
+*Example: Element UI Card in a Vue Component*  
+```vue
+&lt;template&gt;
+  <el-card v-for="question in questions" class="box-card" shadow="hover">
+    <div slot="header" class="clearfix">
+      <span>{{ question.title }}</span>
+    </div>
+    <div class="text item">
+      {{ question.content | truncate(200) }}
+    </div>
+    <div class="bottom clearfix">
+      <time class="time">{{ question.updatedAt }} | {{ question.author }} | {{ question.answerCount }} answers</time>
+      <el-button type="text" @click="viewQuestion(question.id)">View</el-button>
+    </div>
+  </el-card>
+</template>
+
+<script>
+import axios from 'axios';
+
+export default {
+  data() {
+    return { questions: [] };
+  },
+  mounted() {
+    axios.get('/api/questions').then((res) => {
+      this.questions = res.data;
+    });
+  },
+  methods: {
+    viewQuestion(id) {
+      this.$router.push(`/questions/${id}`);
+    },
+  },
+};
+</script>
+```  
+
+
+### 1.3 Backend with Hade  
+Hade’s architecture follows DDD, splitting logic into:  
+- **Modules**: Define interfaces, DTOs, and mappers.  
+- **Service Providers**: Implement business logic.  
+
+*mermaid DDD Layer Flow:*  
+```mermaid
+flowchart LR
+    A[Module Layer&lt;br /&gt;(Interfaces, DTOs)] --> B[Mapper Layer&lt;br /&gt;(Domain ↔ DTO)]
+    B --> C[Service Provider Layer&lt;br /&gt;(Business Logic)]
+    C --> D[API Layer&lt;br /&gt;(Endpoints)]
+```  
+
+
+#### Step 1: Scaffold a New Hade Project  
+Use Hade’s CLI to create a new project:  
+```bash
+go install github.com/gohade/hade@latest
+hade new bbs
+```  
+
+
+#### Step 2: Create Services (User & Q&A)  
+Hade’s `provider new` command generates service skeletons:  
+```bash
+./hade provider new user
+./hade provider new qa
+```  
+
+Services live in `app/provider/user` and `app/provider/qa`, while modules (interfaces/DTOs) live in `app/module/user` and `app/module/qa`.  
+
+
+## Part 2: Unit Testing in Go with Hade  
+Unit testing is critical to catch bugs early. Let’s explore best practices.  
+
+
+### 2.1 Why Unit Testing?  
+- **Defect Cost Curve**: Bugs found during coding cost ~$25 to fix; in production, this jumps to ~$16,000.  
+- **Testing Pyramid**: Unit tests form the foundation (fast, isolated), with integration/UI tests layered on top.  
+
+
+### 2.2 Writing Testable Code  
+Follow these principles:  
+- **Avoid Global State**: Pass dependencies as parameters (e.g., `func Foo(price int) bool` instead of using globals).  
+- **Dependency Injection**: Inject external dependencies (e.g., DB clients) via constructors.  
+- **Single Responsibility**: Split large functions into smaller, testable units.  
+
+
+### 2.3 Testing Tools & Practices  
+We use **GoConvey** (a powerful testing framework) and in-memory stores for isolation:  
+
+
+#### Example: Test DB Operations with SQLite (In-Memory)  
+```go
+package main
+
+import (
+    "database/sql"
+    "testing"
+
+    . "github.com/smartystreets/goconvey/convey"
+    _ "github.com/mattn/go-sqlite3"
+)
+
+func setupTestDB() (*sql.DB, error) {
+    db, err := sql.Open("sqlite3", ":memory:")
+    if err != nil {
+        return nil, err
+    }
+    _, err = db.Exec(`
+        CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
+        INSERT INTO users (name) VALUES ('Alice'), ('Bob');
+    `)
+    return db, err
+}
+
+func TestUserQueries(t *testing.T) {
+    Convey("SQLite in-memory DB", t, func() {
+        db, err := setupTestDB()
+        So(err, ShouldBeNil)
+        defer db.Close()
+
+        Convey("Query users", func() {
+            rows, err := db.Query("SELECT name FROM users")
+            So(err, ShouldBeNil)
+            defer rows.Close()
+
+            var names []string
+            for rows.Next() {
+                var name string
+                So(rows.Scan(&name), ShouldBeNil)
+                names = append(names, name)
+            }
+
+            So(len(names), ShouldEqual, 2)
+            So(names, ShouldContain, "Alice")
+            So(names, ShouldContain, "Bob")
+        })
+    })
+}
+```  
+
+
+#### Example: Test Redis with Miniredis (Mock)  
+```go
+import (
+    "context"
+    "testing"
+
+    . "github.com/smartystreets/goconvey/convey"
+    "github.com/alicebob/miniredis/v2"
+    "github.com/redis/go-redis/v9"
+)
+
+func TestRedisSetGet(t *testing.T) {
+    Convey("Miniredis Server", t, func() {
+        s, err := miniredis.Run()
+        So(err, ShouldBeNil)
+        defer s.Close()
+
+        rdb := redis.NewClient(&redis.Options{Addr: s.Addr()})
+
+        Convey("Set and Get Key", func() {
+            key, value := "test", "hello"
+            err := rdb.Set(context.Background(), key, value, 0).Err()
+            So(err, ShouldBeNil)
+
+            res, err := rdb.Get(context.Background(), key).Result()
+            So(err, ShouldBeNil)
+            So(res, ShouldEqual, value)
+        })
+    })
+}
+```  
+
+
+## Part 3: Scaffolding Tool - `hade new`  
+Automate project setup with a `hade new` command that bootstraps a Hade project from a template.  
+
+
+### 3.1 Design Goals  
+- Generate a project with Hade’s standard directory structure.  
+- Preconfigure `go.mod` with Hade dependencies.  
+- Allow version selection (to match framework releases).  
+
+
+### 3.2 Implementation Steps  
+1. **Download Template**: Fetch a Hade template from GitHub Releases.  
+2. **Clean Up**: Remove unnecessary files (e.g., `.git`, framework code).  
+3. **Update `go.mod`**: Set the new project’s module name and Hade version.  
+4. **Rewrite Imports**: Replace Hade’s internal imports with the new project’s module.  
+
+*mermaid Scaffolding Flow:*  
+```mermaid
+flowchart TB
+    A[User Runs `hade new`] --> B[Prompt: Project Name, Module, Version]
+    B --> C[Download Hade Template from GitHub]
+    C --> D[Extract & Clean (Remove .git, framework)]
+    D --> E[Update go.mod (Module + Hade Dependency)]
+    D --> F[Replace Imports to Match New Module]
+    F --> G[Project Ready]
+```  
+
+
+## Conclusion  
+By building a Q&A platform, implementing unit tests, and creating a scaffolding tool, we’ve demonstrated Hade’s flexibility and productivity. Key takeaways:  
+
+- **Full-Stack Development**: Hade’s DDD architecture simplifies modular backend development, while Vue handles dynamic UIs.  
+- **Testing Best Practices**: Isolated unit tests with in-memory stores (SQLite, Miniredis) and GoConvey ensure code reliability.  
+- **Scaffolding**: The `hade new` command eliminates repetitive setup, so you can focus on building features.  
+
+Explore the [Hade GitHub repository](https://github.com/gohade/hade) to start your own projects, and contribute to the Q&A platform example to practice what you’ve learned!

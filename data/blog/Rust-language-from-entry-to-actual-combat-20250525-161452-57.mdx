@@ -1,0 +1,297 @@
+---
+title: "Rust Mastery: Parsers with Nom, Ownership Mechanics, and FFI for Python Extensions"
+date: "2025-05-25"
+tags: ["Rust", "Nom", "Ownership", "FFI", "Python"]
+series: "Rust Language Deep Dive"
+categories: "backend"
+summary: "Explore Rust's power through three key domains: building efficient parsers with Nom, understanding ownership/borrowing for memory safety, and leveraging FFI for Python extensions. Learn practical techniques with code examples and performance insights."
+images:
+  [
+    "/static/images/banners/92.jpeg",
+  ]
+authors: ["default"]
+---
+
+Rust has emerged as a powerhouse for systems programming, blending memory safety with performance. In this guide, we’ll tackle three critical areas that showcase Rust’s versatility: **building parsers with the Nom library**, **mastering ownership and borrowing for memory safety**, and **using FFI (Foreign Function Interface) to create high-performance Python extensions**. Whether you’re parsing custom formats, ensuring memory safety, or bridging Rust with other languages, these concepts will equip you with production-ready skills.  
+
+
+### Part 1: Building Parsers with Nom  
+Parsing—converting structured data (like strings, binary streams, or network protocols) into usable formats—is fundamental in software development. Rust’s ecosystem offers robust tools, and **Nom** stands out as a parser-combinator library for writing efficient, flexible parsers.  
+
+
+#### What Is a Parser?  
+A parser transforms input (e.g., a string or byte stream) into a structured type (like a `Coordinate` or `Color`). In Rust, parsers are functions that return `IResult&lt;I, O&gt;`—a tuple of remaining input and parsed output, or an error.  
+
+
+#### Rust Parser Ecosystem  
+While tools like [LalrPop](https://crates.io/crates/lalrpop) (Yacc-like) and [Pest](https://crates.io/crates/pest) (PEG-based) exist, Nom’s *parser-combinator* approach shines for its composability. Nom lets you build small, testable parsers and combine them like Lego bricks.  
+
+
+#### Nom: Parser-Combinators in Action  
+Nom’s slogan—*“nom, eating data byte by byte”*—highlights its sequential, zero-copy parsing. Key features:  
+- **Safety**: Leverages Rust’s ownership and lifetimes.  
+- **Composability**: Combine small parsers into complex ones.  
+- **Performance**: Often outperforms handwritten C parsers (backed by [benchmarks](https://github.com/rust-bakery/parser_benchmarks)).  
+
+
+##### Core Parsers and Combinators  
+Nom provides building blocks like:  
+- `tag("abc")`: Matches a literal string.  
+- `alpha1`, `digit1`: Match alphabetic/numeric characters.  
+- `alt`, `tuple`, `delimited`: Combine parsers conditionally, sequentially, or with delimiters.  
+
+Let’s dissect a practical example: parsing a coordinate `"(x, y)"`.  
+
+```rust
+use nom::{
+    bytes::complete::tag,
+    character::complete::i32,
+    sequence::{delimited, separated_pair},
+    IResult,
+};
+
+#[derive(Debug, PartialEq)]
+pub struct Coordinate {
+    pub x: i32,
+    pub y: i32,
+}
+
+fn parse_integer_pair(input: &str) -> IResult&lt;&str, (i32, i32)&gt; {
+    separated_pair(i32, tag(", "), i32)(input)
+}
+
+fn parse_coordinate(input: &str) -> IResult&lt;&str, Coordinate&gt; {
+    let (remaining, (x, y)) = delimited(tag("("), parse_integer_pair, tag(")"))(input)?;
+    Ok((remaining, Coordinate { x, y }))
+}
+
+#[test]
+fn test_coordinate() {
+    assert_eq!(parse_coordinate("(3, 5)"), Ok(("", Coordinate { x: 3, y: 5 })));
+    assert!(parse_coordinate("(3,)").is_err());
+}
+```  
+
+Here’s how it works:  
+1. `delimited(tag("("), ..., tag(")"))` parses the `(...)` structure.  
+2. Inside, `separated_pair(i32, tag(", "), i32)` parses the `x, y` values.  
+3. The result is wrapped into a `Coordinate` struct.  
+
+
+##### Parsing Hex Color Codes  
+Another example: parsing `#RRGGBB` into a `Color` struct.  
+
+```rust
+use nom::{
+    bytes::complete::{tag, take_while_m_n},
+    combinator::map_res,
+    IResult,
+};
+
+#[derive(Debug, PartialEq)]
+pub struct Color {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+}
+
+fn from_hex(input: &str) -> Result&lt;u8, std::num::ParseIntError&gt; {
+    u8::from_str_radix(input, 16)
+}
+
+fn is_hex_digit(c: char) -> bool {
+    c.is_digit(16)
+}
+
+fn hex_primary(input: &str) -> IResult&lt;&str, u8&gt; {
+    map_res(take_while_m_n(2, 2, is_hex_digit), from_hex)(input)
+}
+
+fn hex_color(input: &str) -> IResult&lt;&str, Color&gt; {
+    let (input, _) = tag("#")(input)?;
+    let (input, (red, green, blue)) = (hex_primary, hex_primary, hex_primary).parse(input)?;
+    Ok((input, Color { red, green, blue }))
+}
+
+#[test]
+fn test_hex_color() {
+    assert_eq!(
+        hex_color("#2F14DF"),
+        Ok(("", Color { red: 47, green: 20, blue: 223 }))
+    );
+}
+```  
+
+- `take_while_m_n(2, 2, is_hex_digit)` captures two hex digits.  
+- `map_res` converts the hex string to a `u8`.  
+- `(hex_primary, hex_primary, hex_primary).parse(...)` parses the three color components.  
+
+
+### Part 2: Ownership and Borrowing in Rust  
+Rust’s ownership system ensures memory safety without garbage collection. Let’s explore **borrowing**—a way to access data without transferring ownership.  
+
+
+#### Borrowing Basics  
+A *borrow* (`&T` or `&mut T`) is a reference to a value. Think of it as “lending” access to data:  
+- `&T`: **Immutable borrow**—multiple readers, no writers.  
+- `&mut T`: **Mutable borrow**—one writer, no readers.  
+
+
+#### Key Rules  
+Rust enforces these at compile time:  
+1. **One mutable borrow OR multiple immutable borrows** (but not both) of the same data at once.  
+2. Borrows must not outlive the owned data (no dangling references).  
+3. A mutable borrow is exclusive—only one exists at a time.  
+
+
+##### Example: Mutable Borrows  
+```rust
+fn main() {
+    let mut a = 10u32;
+    let b = &mut a; // Mutable borrow
+    *b = 20;        // Modify via borrow
+    println!("{a}"); // Prints 20 (a is updated)
+}
+```  
+
+If we try to create a conflicting borrow:  
+```rust
+fn main() {
+    let mut a = 10u32;
+    let b = &mut a;
+    let c = &a; // Error: Immutable borrow while mutable borrow exists
+    println!("{b} {c}");
+}
+```  
+
+Rust rejects this—mutable and immutable borrows can’t overlap.  
+
+
+##### Improving Function Calls with Borrows  
+Instead of transferring ownership (and returning it), functions can take borrows:  
+
+```rust
+fn append_suffix(s: &mut String) {
+    s.push_str("!");
+}
+
+fn main() {
+    let mut message = String::from("Hello");
+    append_suffix(&mut message); // Pass mutable borrow
+    println!("{message}"); // Prints "Hello!"
+}
+```  
+
+
+### Part 3: Rust FFI and Python Extensions  
+Rust’s FFI lets it interact with other languages (like C or Python). We’ll focus on **Python extensions** using [PyO3](https://pyo3.rs)—a library that simplifies Rust-Python bindings.  
+
+
+#### Rust-C Interop  
+Rust and C share a compatible ABI, enabling seamless interaction:  
+
+1. **Rust calls C**: Link to a C library (e.g., `libm`) and use `extern "C"` to declare functions.  
+   ```rust
+   #[link(name = "m")]
+   extern "C" {
+       fn csqrtf(z: Complex) -> Complex;
+   }
+
+   #[repr(C)]
+   struct Complex { re: f32, im: f32 }
+   ```  
+
+2. **C calls Rust**: Compile Rust as a shared library (`cdylib`) with `#[no_mangle]` to preserve function names.  
+   ```rust
+   #[no_mangle]
+   pub extern "C" fn hello_from_rust() {
+       println!("Hello from Rust!");
+   }
+   ```  
+
+
+#### Python Extensions with PyO3  
+PyO3 simplifies writing Python modules in Rust. Let’s build a Fibonacci calculator (faster than pure Python):  
+
+```rust
+use num_bigint::BigUint;
+use num_traits::{One, Zero};
+use pyo3::prelude::*;
+
+fn fib(n: usize) -> BigUint {
+    let mut f0: BigUint = Zero::zero();
+    let mut f1: BigUint = One::one();
+    for _ in 0..n {
+        let f2 = f0 + &f1;
+        f0 = f1;
+        f1 = f2;
+    }
+    f0
+}
+
+#[pyfunction]
+fn calc_fib(n: usize) -> PyResult&lt;()&gt; {
+    let _ = fib(n);
+    Ok(())
+}
+
+#[pymodule]
+fn rust_fib(_py: Python&lt;'_&gt;, m: &PyModule) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(calc_fib, m)?)?;
+    Ok(())
+}
+```  
+
+Compile with `maturin develop` (a PyO3 build tool) and use in Python:  
+```python
+import rust_fib
+rust_fib.calc_fib(2000000)  # Computes Fibonacci(2,000,000) efficiently
+```  
+
+
+#### Performance Boost with Rust  
+Rust extensions outperform pure Python. For example, a parallel word-count using Rayon (Rust’s parallel iterators) vs. Python:  
+
+```rust
+use pyo3::prelude::*;
+use rayon::prelude::*;
+
+#[pyfunction]
+fn search(contents: &str, needle: &str) -> usize {
+    contents
+        .par_lines()
+        .map(|line| count_line(line, needle))
+        .sum()
+}
+
+fn count_line(line: &str, needle: &str) -> usize {
+    line.split(' ').filter(|word| word == needle).count()
+}
+
+#[pymodule]
+fn word_count(_py: Python&lt;'_&gt;, m: &PyModule) -> PyResult&lt;()&gt; {
+    m.add_function(wrap_pyfunction!(search, m)?)?;
+    Ok(())
+}
+```  
+
+Benchmarks show Rust’s parallel version runs **3x faster** than Python’s sequential implementation for large datasets.  
+
+
+### Conclusion  
+Rust’s ecosystem empowers you to:  
+- Build efficient parsers with Nom’s combinator pattern.  
+- Enforce memory safety via ownership and borrowing.  
+- Extend Python (or other languages) with high-performance Rust code.  
+
+By mastering these areas, you’ll write robust, efficient systems—whether parsing custom formats, optimizing memory usage, or bridging language ecosystems. Dive into the [examples](https://github.com/miketang84/jikeshijian) and explore Rust’s growing toolkit!  
+
+
+```mermaid
+flowchart LR
+    A[Input Stream] --> B[Parse with Nom Combinators]
+    B --> C{Success?}
+    C -->|Yes| D[Return (Remaining Input, Parsed Value)]
+    C -->|No| E[Return Error]
+    D --> F[Use Parsed Value]
+```

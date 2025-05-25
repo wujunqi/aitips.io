@@ -1,0 +1,295 @@
+---
+title: "Mastering Kubernetes: Pods, Network Policies, and Node Scheduling"
+date: "2024-10-05"
+tags: ["Kubernetes", "Pod", "NetworkPolicy", "Node Scheduling"]
+series: "Kubernetes Deep Dive"
+categories: "backend"
+summary: "Learn how to secure Pod communication with NetworkPolicy, manage multi-container Pods, and control node scheduling in Kubernetes for production-ready clusters."
+images:
+  [
+    "/static/images/banners/88.jpeg",
+  ]
+authors: ["default"]
+---
+
+Kubernetes (K8s) is the de facto standard for container orchestration, but mastering its core concepts—**Pods**, **NetworkPolicy**, and **node management/scheduling**—is critical for building secure, scalable systems. In this guide, we’ll break down these fundamentals, walk through real-world configurations, and highlight best practices for production environments.  
+
+
+## 1. Understanding Pods: The Fundamental Deployment Unit  
+Pods are Kubernetes’ smallest deployable units. Unlike standalone containers, a Pod can group multiple containers that share resources (network, storage) and lifecycle. Let’s explore why Pods exist and how they work.  
+
+
+### Why Pods?  
+Containers in a Pod collaborate to deliver a service (e.g., a web app + a logging sidecar). This “sidecar pattern” is ubiquitous in microservices and service meshes—think of a main app container paired with a helper container for metrics, logging, or authentication.  
+
+Kubernetes introduces Pods to:  
+- **Share network resources**: All containers in a Pod use the same IP address and localhost.  
+- **Share storage**: Containers mount shared volumes to exchange data.  
+
+
+### Shared Networking: The Infra Container  
+Kubernetes uses a special “infra container” (often `pause` from `k8s.gcr.io/pause`) to manage network sharing. When a Pod starts, the infra container initializes first, and all other containers join its network namespace. This means:  
+- Containers in a Pod communicate over `localhost`.  
+- They share the same IP address.  
+
+```mermaid
+flowchart LR
+    A[Pause Container&lt;br /&gt;(Infra)] --> B[App Container&lt;br /&gt;(e.g., Nginx)]
+    A --> C[Sidecar Container&lt;br /&gt;(e.g., Log Agent)]
+    B --> D[Shared Network&lt;br /&gt;(IP, Localhost)]
+    C --> D
+```  
+
+
+### Shared Storage: Volumes  
+Pods use **volumes** to enable container-to-container data sharing. For example, an Nginx container might write logs to a volume, while a sidecar container reads those logs.  
+
+Here’s a `Pod` YAML with two containers sharing an `emptyDir` volume:  
+
+```yaml
+# two_container_pod.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test
+spec:
+  containers:
+  - image: nginx
+    name: nginx
+    volumeMounts:   # Mount the shared volume for Nginx
+    - name: data
+      mountPath: /data
+  - image: busybox
+    name: busybox
+    command: ["/bin/sh", "-c", "sleep 3600"]
+    volumeMounts:   # Mount the shared volume for Busybox
+    - name: data
+      mountPath: /data
+  volumes:          # Define a temporary emptyDir volume
+  - name: data
+    emptyDir: {}
+```  
+
+#### Verify Shared Resources:  
+1. Deploy the Pod:  
+   ```bash
+   kubectl apply -f two_container_pod.yaml
+   ```  
+
+2. **Test network sharing**: Exec into the `busybox` container and use `wget` to reach Nginx (via `localhost:80`):  
+   ```bash
+   kubectl exec -it test -c busybox -- sh
+   / # wget localhost:80  # Should download Nginx’s index.html
+   ```  
+
+3. **Test storage sharing**: Create a file in `busybox` and read it in `nginx`:  
+   ```bash
+   # In busybox container
+   / # echo "Hello from Busybox" > /data/hello.txt  
+
+   # In nginx container
+   kubectl exec -it test -c nginx -- sh
+   / # cat /data/hello.txt  # Output: "Hello from Busybox"
+   ```  
+
+
+### Static Pods  
+Static Pods are managed directly by the `kubelet` (not the API Server) and are defined in a node’s `/etc/kubernetes/manifests` directory. They’re used for core cluster components (e.g., `kube-apiserver`, `etcd`). To create one, simply place a Pod YAML in this directory—`kubelet` automatically deploys it.  
+
+
+### Managing Pods with `kubectl`  
+Use these commands to interact with Pods:  
+- `kubectl run &lt;name&gt; --image=<image>`: Create a single-container Pod.  
+- `kubectl get pod [-o wide]`: List Pods (add `-o wide` for IP/node details).  
+- `kubectl describe pod <name>`: View detailed status (events, resources, etc.).  
+- `kubectl exec -it <name> -c <container> -- sh`: Access a container’s shell.  
+
+
+## 2. Securing Internal Traffic with NetworkPolicy  
+By default, Kubernetes clusters have **no network isolation**—any Pod can communicate with any other Pod, even across namespaces. This is a security risk (e.g., a malicious Pod accessing sensitive services). `NetworkPolicy` solves this by defining allow/deny rules for Pod traffic.  
+
+
+### What is a NetworkPolicy?  
+A `NetworkPolicy` is a Kubernetes resource that controls:  
+- **Ingress**: Traffic *into* selected Pods.  
+- **Egress**: Traffic *out of* selected Pods.  
+
+It uses three key components:  
+- `podSelector`: Targets Pods via labels.  
+- `namespaceSelector`: Targets namespaces via labels.  
+- `ipBlock`: Targets IP ranges (for external traffic).  
+
+```mermaid
+flowchart LR
+    P[Pod Selector&lt;br /&gt;(Labels: app=back)] --> I[Ingress Rules&lt;br /&gt;(Sources: Namespace, Pod, IP)]
+    P --> E[Egress Rules&lt;br /&gt;(Destinations: Pod, IP)]
+    I --> R[Protocol/Port Filters]
+    E --> R
+```  
+
+
+### Use Cases for NetworkPolicy  
+- **Pod-to-Pod Isolation**: Allow only specific Pods (e.g., an order service) to access a payment service.  
+- **Namespace Isolation**: Prevent cross-team data leaks by isolating namespaces.  
+- **IP Whitelisting**: Restrict external access to public-facing Pods (e.g., APIs).  
+
+
+### Deploying a NetworkPolicy  
+Let’s create a policy for a Pod labeled `app=back` in namespace `ns1`:  
+- **Ingress**: Allow traffic from:  
+  - Namespace `ns2` (labeled `ns=ns2`),  
+  - Pods in `ns1` labeled `app=front`,  
+  - IP range `192.168.2.0/8`.  
+- **Egress**: Allow traffic to all Pods in `ns1`.  
+
+```yaml
+# back-pod-np.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: back-pod-networkpolicy
+  namespace: ns1
+spec:
+  podSelector:
+    matchLabels:
+      app: back
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          ns: ns2
+    - podSelector:
+        matchLabels:
+          app: front
+    - ipBlock:
+        cidr: 192.168.2.0/8
+    ports:
+    - protocol: TCP
+      port: 80
+  egress:
+  - to:
+    - podSelector: {}  # All Pods in ns1
+```  
+
+#### Deploy and Verify:  
+1. Create namespaces and label `ns2`:  
+   ```bash
+   kubectl create ns ns1 ns2
+   kubectl label ns ns2 ns=ns2
+   ```  
+
+2. Deploy the policy:  
+   ```bash
+   kubectl apply -f back-pod-np.yaml
+   ```  
+
+3. Test access to the protected Pod (`ns1-nginx`, labeled `app=back`):  
+   - **Allowed**: Pods in `ns2`, `ns1` Pods labeled `app=front`, and IPs in `192.168.2.0/8`.  
+   - **Denied**: Unlabeled Pods in `ns1` (e.g., `ns1-busybox`).  
+
+
+### Best Practices for NetworkPolicy  
+- **Whitelist by Default**: Only allow explicit traffic (deny all others).  
+- **Bidirectional Rules**: Ensure both *source egress* and *destination ingress* allow traffic.  
+- **Simplify Rules**: Multiple policies are additive, but complex rules risk outages.  
+
+
+## 3. Node Management and Scheduling Strategies  
+Nodes are the physical/virtual machines in your cluster. Kubernetes schedules Pods onto nodes based on resources, labels, and taints.  
+
+
+### Node Operations  
+- **Add Nodes**: Use `kubeadm join` to add workers to the cluster (requires preconfigured networking and binaries).  
+- **View Nodes**:  
+  ```bash
+  kubectl get node [-o wide]  # List nodes with details
+  kubectl describe node &lt;name&gt;  # Detailed status (resources, events, etc.)
+  ```  
+- **Maintain Nodes**:  
+  - `kubectl cordon &lt;node&gt;`: Mark a node as *unschedulable* (no new Pods).  
+  - `kubectl drain &lt;node&gt; --ignore-daemonsets`: Evict Pods (except DaemonSets) for maintenance.  
+  - `kubectl uncordon <node>`: Re-enable scheduling after maintenance.  
+
+
+### How Pod Scheduling Works  
+Scheduling is automated:  
+1. The API Server receives a Pod request and stores it in `etcd`.  
+2. The **Scheduler** selects a node based on resources, labels, and taints.  
+3. The node’s `kubelet` runs the Pod and updates status in `etcd`.  
+
+Think of it like a hotel:  
+- API Server = Front desk (receives requests).  
+- Scheduler = Room assigner (picks the best room/node).  
+- `kubelet` = Room attendant (prepares the room/runs the Pod).  
+
+
+### Scheduling Strategies  
+#### 1. `nodeSelector`: Label-Driven Scheduling  
+Label nodes (e.g., `hardware=high` for powerful nodes) and target Pods to these labels.  
+
+**Step 1: Label a node**  
+```bash
+kubectl label node k8s-worker1 hardware=high
+```  
+
+**Step 2: Target Pod to labeled nodes**  
+```yaml
+# nginx-nodeselector.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nginx-node
+spec:
+  nodeSelector:
+    hardware: high  # Schedule to nodes with this label
+  containers:
+  - name: nginx
+    image: nginx
+```  
+
+Deploy and verify with `kubectl get pod -o wide`—the Pod runs on `k8s-worker1`.  
+
+
+#### 2. Taints and Tolerations: Reverse Scheduling  
+Taints *repel* Pods from nodes; tolerations *allow* Pods to schedule on tainted nodes.  
+
+**Step 1: Taint a node**  
+```bash
+kubectl taint node k8s-worker1 ready=no:NoSchedule
+# Taint effect: NoSchedule → Pods without toleration can’t schedule here
+```  
+
+**Step 2: Add toleration to a Pod**  
+```yaml
+# nginx-toleration.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nginx-toleration
+spec:
+  tolerations:
+  - key: "ready"
+    operator: "Equal"
+    value: "no"
+    effect: "NoSchedule"  # Match the taint’s effect
+  containers:
+  - name: nginx
+    image: nginx
+```  
+
+Deploy and verify—this Pod schedules on the tainted node.  
+
+
+## Summary  
+- **Pods** are the atomic unit of deployment, enabling shared network/storage for co-located containers.  
+- **NetworkPolicy** locks down internal traffic with ingress/egress rules, critical for multi-tenant or sensitive workloads.  
+- **Node management/scheduling** ensures Pods run on the right infrastructure, with `nodeSelector` and taints/tolerations for fine-grained control.  
+
+Practice these concepts with the examples above, and you’ll be well on your way to building secure, scalable Kubernetes clusters!  
+
+For more hands-on learning, try modifying the YAMLs, testing edge cases (e.g., multiple NetworkPolicies), or experimenting with different taint effects.  
+
+Happy orchestrating! 🚀

@@ -1,0 +1,307 @@
+---
+title: "Mastering AI-Generated Art: Evolution of Style Transfer and Custom Model Training with Stable Diffusion"
+date: "2025-05-25"
+tags: ["Stable Diffusion", "AI Art", "Style Transfer", "Model Training", "ControlNet"]
+series: "Core technologies and actual combat of AI painting"
+categories: "ai"
+summary: "Explore the evolution of image style transfer from GANs to diffusion models, master Stable Diffusion techniques for style customization, and learn to train/fine-tune your own AI art models with practical code examples and toolchain guidance."
+images:
+  [
+    '/static/images/banners/3.jpeg',
+  ]
+authors: ['default']
+---
+
+## Introduction: The Business of Visual Style
+From Instagram filters to Snapchat lenses, **image style transfer** powers the viral visual effects we love. Behind these effects lies a decade of innovation—from labor-intensive GANs to the flexible diffusion models dominating today’s AI art scene. This guide will walk you through:  
+- The evolution of style transfer from GANs to Stable Diffusion  
+- Hands-on techniques for custom styling with `Stable Diffusion` + `ControlNet`  
+- Training/fine-tuning your own diffusion models  
+
+
+## From GANs to Diffusion: A Style Transfer Revolution  
+Before Stable Diffusion, **GANs (Generative Adversarial Networks)** ruled style transfer—but with tradeoffs. Let’s trace the journey:  
+
+### GAN Era: Innovation with Constraints  
+Early tools like *Pix2Pix* (2017) required **paired data** (e.g., photos → cartoonized versions). For “real-time cartoon” filters, this meant hiring artists to hand-draw training pairs—an expensive bottleneck.  
+
+Then *AgileGAN* (2021, SIGGRAPH) reduced data needs: just 100 images could train a GAN for style transfer, enabling mobile app effects. But GANs still struggled with *full-image consistency*—until *VToonify* (2022) extended StyleGAN to style entire scenes, not just faces.  
+
+mermaid  
+flowchart LR  
+    A[Pix2Pix&lt;br /&gt;Paired Data, Labor-Intensive] --> B[AgileGAN&lt;br /&gt;Fewer Data, Mobile Apps]  
+    B --> C[VToonify&lt;br /&gt;Full-Scene Style Transfer]  
+
+
+### Diffusion Models: The Stable Diffusion Breakthrough  
+Stable Diffusion (2022) changed everything. Unlike GANs, diffusion models:  
+- Work with *unpaired data* (no hand-drawn pairs needed)  
+- Offer **fine-grained control** via prompts, ControlNet, and model merging  
+- Handle *full-image style transfer* out of the box  
+
+Key innovations:  
+- **Img2Img**: Add noise to an image, then “re-draw” with a style prompt.  
+- **ControlNet**: Guide generation with edges, depth, or text instructions.  
+
+
+## Hands-On: Style Customization with Stable Diffusion  
+Let’s dive into 3 practical techniques for styling images—from basic to advanced.  
+
+
+### 1. Img2Img: Quick Style Transfer  
+The simplest method: use Stable Diffusion’s *img2img* pipeline to blend an input image with a style prompt.  
+
+#### How It Works:  
+1. Add noise to the input image (controlled by `strength`).  
+2. Denoise using a style prompt to guide generation.  
+
+#### Code Example: Cartoonize with *ToonYou* Model  
+```python
+import requests
+from PIL import Image
+from io import BytesIO
+from diffusers import StableDiffusionImg2ImgPipeline
+import torch
+
+device = "cuda"
+# Load a style-specific model (e.g., ToonYou for cartoon style)
+pipe = StableDiffusionImg2ImgPipeline.from_pretrained("zhyemmmm/ToonYou").to(device)
+
+# Fetch and preprocess input image (Mona Lisa example)
+url = "https://ice.frostsky.com/2023/08/26/2c809fbfcb030dd8a97af3759f37ee29.png"
+response = requests.get(url)
+init_image = Image.open(BytesIO(response.content)).convert("RGB").resize((512, 512))
+
+prompt = "1girl, fashion photography"
+strength_values = [0.05, 0.15, 0.25, 0.35, 0.5, 0.75]  # Balance between original and new style
+generated_images = []
+
+for strength in strength_values:
+    with torch.no_grad():
+        image = pipe(
+            prompt=prompt, 
+            image=init_image, 
+            strength=strength, 
+            guidance_scale=7.5  # Controls prompt adherence
+        ).images[0]
+    generated_images.append(image)
+```  
+
+- `strength`: Lower values preserve more of the original image; higher values prioritize the new style.  
+- Model Swap: Try `robotjung/SemiRealMix` for “realistic robot” styles.  
+
+
+### 2. ControlNet: Precision Style Guidance  
+For sharper control, use *ControlNet* to guide generation with edges, depth, or text instructions.  
+
+
+#### A. Edge-Guided Styling (Canny Edges)  
+Extract image edges with OpenCV, then use ControlNet to redraw in a new style.  
+
+```python
+import cv2
+import numpy as np
+from diffusers import ControlNetModel, StableDiffusionXLControlNetPipeline
+from transformers import AutoencoderKL
+import torch
+from PIL import Image
+
+# Load Canny ControlNet for SDXL
+controlnet = ControlNetModel.from_pretrained(
+    "diffusers/controlnet-Canny-sdxl-1.0-mid", 
+    torch_dtype=torch.float16
+)
+vae = AutoencoderKL.from_pretrained("madebyollin/sdxl-vae-fp16-fix", torch_dtype=torch.float16)
+pipe = StableDiffusionXLControlNetPipeline.from_pretrained(
+    "stabilityai/stable-diffusion-xl-base-1.0",
+    controlnet=controlnet,
+    vae=vae,
+    torch_dtype=torch.float16
+).enable_model_cpu_offload()  # Optimize GPU memory
+
+# Process input image to Canny edges
+original_image = Image.open("mona_lisa.png").convert("RGB")
+image_np = np.array(original_image)
+canny_edges = cv2.Canny(image_np, 100, 200)  # Extract edges
+canny_edges = np.concatenate([canny_edges[..., None]] * 3, axis=2)  # Convert to 3-channel
+canny_image = Image.fromarray(canny_edges)
+
+# Style prompts (cartoon, van gogh, cyberpunk, robot)
+prompts = [
+    "a smiling woman, winter background, cartoon style",
+    "a smiling woman, summer background, van gogh style",
+    "a smiling woman, busy city, cyberpunk style",
+    "a smiling robot"
+]
+
+for prompt in prompts:
+    with torch.no_grad():
+        styled_image = pipe(
+            prompt, 
+            image=canny_image, 
+            controlnet_conditioning_scale=0.6,  # Balance edge vs. prompt
+            num_inference_steps=50
+        ).images[0]
+    styled_image.save(f"style_{prompt.split(',')[2].strip()}.png")
+```  
+
+
+#### B. Instruction-Based Styling (InstructPix2Pix)  
+Use ControlNet’s *instruct* mode to re-style with text commands (e.g., “make it winter”).  
+
+```python
+from diffusers import StableDiffusionControlNetPipeline, ControlNetModel
+
+# Load InstructPix2Pix ControlNet for SD1.5
+controlnet = ControlNetModel.from_pretrained("lllyasviel/control_v11e_sd15_ip2p", torch_dtype=torch.float16)
+pipe = StableDiffusionControlNetPipeline.from_pretrained(
+    "runwayml/stable-diffusion-v1-5", 
+    controlnet=controlnet, 
+    torch_dtype=torch.float16
+).enable_model_cpu_offload()
+
+# Seasonal style prompts
+seasons = ["spring", "summer", "autumn", "winter"]
+for season in seasons:
+    prompt = f"make it {season}"
+    with torch.no_grad():
+        styled_image = pipe(
+            prompt, 
+            image=original_image, 
+            num_inference_steps=30
+        ).images[0]
+    styled_image.save(f"mona_{season}.png")
+```  
+
+
+### 3. Model Merging: Create Custom Styles  
+Blend pre-trained models (e.g., *Anything V5* + *ToonYou*) to create hybrid styles. In Stable Diffusion WebUI:  
+
+1. Go to **Checkpoint Merger** → select 2 models.  
+2. Choose *Weighted Sum*: `New Model = A*(1-M) + B*M` (M=0.5 for equal blending).  
+
+mermaid  
+flowchart TB  
+    A[Model A&lt;br /&gt;e.g., Anything V5] --> C[Hybrid Model&lt;br /&gt;A*(1-M) + B*M]  
+    B[Model B&lt;br /&gt;e.g., ToonYou] --> C  
+
+
+## Train & Fine-Tune Your Own Models  
+Ready to go beyond pre-trained models? Let’s train a diffusion model from scratch, then fine-tune Stable Diffusion.  
+
+
+### 1. Train a Basic Diffusion Model  
+Use `denoising_diffusion_pytorch` for simplicity, or `diffusers` for customization.  
+
+#### Example: Train on Oxford Flowers Dataset  
+```python
+from denoising_diffusion_pytorch import Unet, GaussianDiffusion, Trainer
+import torch
+from datasets import load_dataset
+from PIL import Image
+import os
+
+# Define UNet and Diffusion model
+model = Unet(dim=64, dim_mults=(1, 2, 4, 8)).cuda()
+diffusion = GaussianDiffusion(model, image_size=128, timesteps=1000).cuda()
+
+# Prepare dataset (Oxford Flowers)
+dataset = load_dataset("nelorth/oxford-flowers")
+images_dir = "./oxford-datasets/raw-images"
+os.makedirs(images_dir, exist_ok=True)
+
+# Save images locally
+for split in dataset.keys():
+    for idx, item in enumerate(dataset[split]):
+        item['image'].save(os.path.join(images_dir, f"{split}_image_{idx}.png"))
+
+# Train
+trainer = Trainer(
+    diffusion,
+    images_dir,
+    train_batch_size=16,
+    train_lr=2e-5,
+    train_num_steps=20000,  # Total training steps
+    gradient_accumulate_every=2,  # Reduce memory usage
+    ema_decay=0.995,  # Exponential moving average
+    amp=True,  # Mixed precision
+    calculate_fid=False,  # Skip FID (time-consuming)
+    save_and_sample_every=2000  # Save model every 2000 steps
+)
+trainer.train()
+```  
+
+
+### 2. Fine-Tune Stable Diffusion  
+Build on pre-trained models by adding VAE (for latent compression) and CLIP (for text guidance).  
+
+```python
+from diffusers import StableDiffusionPipeline, UNet2DConditionModel, AutoencoderKL
+from transformers import CLIPTextModel, CLIPTokenizer
+
+# Load pre-trained components
+pretrained_model_name = "runwayml/stable-diffusion-v1-5"
+tokenizer = CLIPTokenizer.from_pretrained(pretrained_model_name, subfolder="tokenizer")
+text_encoder = CLIPTextModel.from_pretrained(pretrained_model_name, subfolder="text_encoder")
+vae = AutoencoderKL.from_pretrained(pretrained_model_name, subfolder="vae")
+unet = UNet2DConditionModel.from_pretrained(pretrained_model_name, subfolder="unet")
+
+# Freeze non-Unet components (speed up training)
+vae.requires_grad_(False)
+text_encoder.requires_grad_(False)
+
+# Initialize pipeline
+pipe = StableDiffusionPipeline(
+    vae=vae,
+    text_encoder=text_encoder,
+    tokenizer=tokenizer,
+    unet=unet,
+    scheduler=DDIMScheduler.from_pretrained(pretrained_model_name, subfolder="scheduler")
+).to("cuda")
+
+# Fine-tuning loop (simplified)
+optimizer = torch.optim.AdamW(unet.parameters(), lr=5e-5)
+for epoch in range(3):
+    for batch in train_dataloader:  # Custom dataset with images + captions
+        pixel_values = batch["pixel_values"].to("cuda")
+        input_ids = batch["input_ids"].to("cuda")
+        
+        # Encode images to latents
+        latents = vae.encode(pixel_values).latent_dist.sample()
+        latents = latents * 0.18215  # VAE scaling factor
+        
+        # Add noise
+        noise = torch.randn_like(latents)
+        timesteps = torch.randint(0, pipe.scheduler.num_train_timesteps, (latents.shape[0],), device="cuda")
+        noisy_latents = pipe.scheduler.add_noise(latents, noise, timesteps)
+        
+        # Encode text
+        encoder_hidden_states = text_encoder(input_ids)[0]
+        
+        # Predict noise
+        noise_pred = unet(noisy_latents, timesteps, encoder_hidden_states).sample
+        loss = F.mse_loss(noise_pred, noise)  # Reconstruct noise
+        
+        loss.backward()
+        optimizer.step()
+        optimizer.zero_grad()
+```  
+
+
+## Tools & Communities for AI Artists  
+- **Hardware**: Use a GPU with ≥8GB VRAM (e.g., RTX 3090) or free Colab T4 GPUs.  
+- **Communities**:  
+  - Hugging Face: Pre-trained models, datasets, and tutorials.  
+  - Civitai: Specialized LoRAs and checkpoints for niche styles.  
+- **Tools**:  
+  - Midjourney: Commercial tool for high-quality prompts.  
+  - Stable Diffusion WebUI: Local/remote interface for inference and model merging.  
+
+
+## Conclusion: The Open-Source Advantage  
+Stable Diffusion and its ecosystem have democratized AI art. What once required enterprise-level resources is now accessible to hobbyists—thanks to open-source tools, pre-trained models, and community sharing.  
+
+Whether you’re fine-tuning a model for “cyberpunk cats” or merging styles for a new anime aesthetic, the power to create lies in your code. Dive into the tools, experiment with prompts, and join the community shaping the future of visual creativity.  
+
+
+*Ready to start? Clone the [diffusers repo](https://github.com/huggingface/diffusers) and try the code snippets above. Share your creations on Civitai or Hugging Face Spaces!*

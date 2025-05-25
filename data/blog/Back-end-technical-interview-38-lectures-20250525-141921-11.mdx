@@ -1,0 +1,198 @@
+---
+title: "From Programming Paradigms to Scalable Systems: Evolution of Core Technologies"
+date: "2025-05-25"
+tags: ["Programming", "Data Storage", "Search Engine", "Distributed Systems"]
+series: "Back-end technical interview 38 lectures"
+categories: "backend"
+summary: "Explore the evolution of programming paradigms, scalable data storage strategies, and core search engine technologies. Understand how technical innovations address real-world challenges in software development."
+images:
+  [
+    "/static/images/banners/1.jpeg",
+  ]
+authors: ["default"]
+---
+
+# From Programming Paradigms to Scalable Systems: Evolution of Core Technologies  
+
+Technology evolves to solve problems—whether it’s enabling humans to express logic more naturally, handling explosive data growth, or delivering instant search results across billions of documents. This article synthesizes three key pillars of software engineering: the evolution of **programming paradigms**, strategies for **scalable data storage**, and the mechanics of **modern search engines**. By understanding these foundations, developers gain context for why today’s tools and architectures exist—and how they might evolve next.  
+
+
+## 1. The Evolution of Programming Paradigms  
+Software development has always been a dance between human intent and machine execution. Over decades, programming paradigms have shifted to bridge this gap, driven by technological constraints and the quest for efficiency.  
+
+
+### 1.1 Machine-Oriented Programming: Speaking the Computer’s Language  
+Early computing forced programmers to think like machines. Before integrated development environments (IDEs) existed, programming meant wiring circuits or punching binary codes into paper tapes (a legacy of Jacquard’s 1800s loom). Even assembly language—with mnemonics like `CLC` (clear carry) or `BMI` (branch if negative)—was still “machine-centric,” requiring direct manipulation of hardware instructions:  
+
+```asm
+2000: BMI $2009      ; Branch to 2009 if result is negative
+2002: BEQ $200C      ; Branch to 200C if result is zero
+2004: CLC            ; Indicate result is positive
+2005: ADC #$01
+2007: TAY
+2008: RTS
+2009: LDY #$01
+200B: RTS
+200C: LDY #$00
+200E: RTS
+```  
+
+These low-level techniques were powerful but inefficient—programmers spent more time managing hardware than solving problems.  
+
+
+### 1.2 Programmer-Oriented (Procedural) Programming: Empowering Human Logic  
+By the 1950s–1970s, *high-level languages* like Fortran, C, and Basic emerged to prioritize **human readability**. Constructs like `if/else`, `while`, and `for` mirrored how people reason, turning code into step-by-step “procedures” (hence *procedural programming*). A Basic example:  
+
+```basic
+INPUT "What is your name: ", UserName$  ' Prompt for user's name
+PRINT "Hello "; UserName$               ' Greet the user
+DO
+  INPUT "How many stars do you want: ", NumStars  ' Ask for star count
+  Stars$ = STRING$(NumStars, "*")       ' Generate star string
+  PRINT Stars$                          ' Display stars
+  DO
+    INPUT "Do you want more stars? ", Answer$  ' Ask for continuation
+  LOOP UNTIL Answer$ &lt;&gt; ""             ' Wait for non-empty input
+  Answer$ = LEFT$(Answer$, 1)          ' Simplify response
+LOOP WHILE UCASE$(Answer$) = "Y"       ' Repeat if user wants more
+PRINT "Goodbye "; UserName$            ' Sign off
+```  
+
+This era birthed software “golden ages,” but success had a cost: as systems grew, procedural code became a tangled “spaghetti mess” (the *software crisis*).  
+
+
+### 1.3 Object-Oriented Programming: Modeling the Real World  
+To tame complexity, *object-oriented programming (OOP)* refocused on **real-world entities** (objects) with data (*state*) and behavior (*methods*). Languages like Java epitomized this with classes like `User`:  
+
+```java
+public class User {
+    private String name;
+    private Integer id;
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public Integer getId() {
+        return id;
+    }
+
+    public void setId(Integer id) {
+        this.id = id;
+    }
+}
+```  
+
+OOP promised modularity and adaptability, but adoption challenges arose—many “OOP” implementations only used classes for data (not behavior), and newer languages (e.g., Go) blurred object boundaries with implicit interfaces:  
+
+```go
+type Phone interface {
+    call()
+}
+
+type NokiaPhone struct{}
+
+func (nokiaPhone NokiaPhone) call() {
+    fmt.Println("I am Nokia, I can call you!")
+}
+
+type IPhone struct{}
+
+func (iPhone IPhone) call() {
+    fmt.Println("I am iPhone, I can call you!")
+}
+```  
+
+
+### 1.4 Beyond OOP: The Next Wave  
+Today, paradigms like *functional programming* (FP) and *reactive programming* gain traction. FP emphasizes pure functions and immutability (ideal for data pipelines), while reactive programming handles concurrency and event-driven systems. These shifts reflect a cycle: as hardware (multi-core CPUs, distributed systems) evolves, so do the abstractions we use to harness it.  
+
+
+## 2. Scaling Data Storage: From Single Servers to Distributed Systems  
+Data is a company’s most valuable asset, but storing and accessing it at scale is fraught with challenges (slow disks, consistency demands). Below are core strategies to tackle these issues.  
+
+
+### 2.1 Master-Slave Replication: Read Scalability & Redundancy  
+For relational databases like MySQL, *master-slave replication* splits read and write workloads:  
+- **Master**: Handles writes (updates, inserts, deletes) and logs changes to a `Binlog`.  
+- **Slaves**: Replicate the `Binlog` via a `Relay Log`, then re-execute writes locally.  
+
+This enables *read scaling* (multiple slaves serve reads) and redundancy. For higher write availability, *master-master replication* lets two servers sync bidirectionally—though only one handles writes at a time to avoid conflicts.  
+
+```mermaid
+flowchart LR
+    A[Client Write Request] --> B[Master DB: Execute & Log to Binlog]
+    B --> C[Replica Thread: Send Binlog to Slave]
+    C --> D[Slave DB: Receive & Write to Relay Log]
+    D --> E[SQL Thread: Replay Relay Log on Slave]
+    E --> F[Slave DB Sync Complete]
+```  
+
+
+### 2.2 Sharding: Solving Storage Bloat  
+Replication doesn’t solve *storage* limits—all servers hold the same data. *Sharding* splits data across servers by a “shard key” (e.g., user ID, region). For example, split a `Users` table by even/odd IDs.  
+
+Early sharding used “hardcoded” logic (e.g., `if userID % 2 == 0 → Server 1`), but this couples business logic to infrastructure. Tools like **MYCAT** (a database middleware) abstract sharding: apps send SQL to MYCAT, which routes queries based on config (e.g., route “Wuhan” orders to `DB1`).  
+
+
+### 2.3 Hybrid Deployments: Mixing Strategies  
+Real-world systems often combine replication, sharding, and vertical scaling:  
+- Small apps: Single database.  
+- High read traffic: Master + multiple slaves.  
+- Large datasets: Shard hot tables (e.g., `Users`) and replicate shards.  
+
+
+### 2.4 NoSQL: Trading Consistency for Scale  
+NoSQL databases (e.g., Cassandra, HBase) abandon SQL for key-value or columnar models, prioritizing *horizontal scaling*. However, distributed systems face the **CAP theorem**: you can’t have *Consistency*, *Availability*, and *Partition tolerance* simultaneously.  
+
+Cassandra opts for *eventual consistency*: write to 3 nodes, wait for 2 confirmations; read from 3 nodes, pick the latest timestamp. This balances scale and usability.  
+
+
+## 3. How Search Engines Deliver Instant Results at Scale  
+Search engines like Google process billions of documents in milliseconds. Their speed comes from two innovations: *inverted indexing* and *smart ranking*.  
+
+
+### 3.1 Inverted Index: From Documents to Keywords  
+To search “backend technology” across billions of web pages, search engines use an *inverted index*:  
+1. **Crawling**: Spiders fetch pages via links (starting from “seed” URLs).  
+2. **Tokenization**: Split text into keywords (e.g., “backend” → “backend”, “technology” → “technology”; for Chinese, use segmentation tools).  
+3. **Indexing**: Map each keyword to the list of documents containing it (e.g., “backend” → [doc2, doc4, doc5, doc7]).  
+
+```mermaid
+flowchart TB
+    A[Web Crawler] --> B[Download Web Pages]
+    B --> C[Assign Document IDs]
+    C --> D[Tokenization (Word Extraction)]
+    D --> E[Build Term-Document Matrix]
+    E --> F[Create Inverted Index: Term → Document List]
+    F --> G[Store Index (Disk/ Memory)]
+```  
+
+This index is tiny compared to raw web pages, so searches (look up keywords → fetch documents) are fast.  
+
+
+### 3.2 Ranking: Surfacing the “Best” Results  
+Raw results are useless without ranking. Google’s **PageRank** algorithm scores pages based on incoming links (more links = higher authority). For niche platforms (e.g., Reddit, IMDb, where links are rare), *collective intelligence* (e.g., upvotes) or *term frequency (TF)* (how often a keyword appears in a document) drives ranking.  
+
+
+### 3.3 Beyond Web Search: Search in Apps  
+Search isn’t just for Google—e-commerce (e.g., Amazon), streaming (e.g., Netflix), and UGC platforms rely on these techniques. For example, a custom movie search might use TF to prioritize films where “hackers” appear frequently in reviews, even if the title doesn’t mention it.  
+
+
+## 4. The Big Picture: Evolution as a Cycle  
+Technology evolves in cycles:  
+- Programming paradigms shifted from “machine-first” to “human-first” to “problem-first” (OOP, FP).  
+- Data storage moved from monoliths to distributed systems, balancing tradeoffs (CAP, consistency).  
+- Search engines transformed from simple lookups to AI-driven ranking (e.g., BERT in Google Search).  
+
+As dialectical materialism suggests, progress is “spiral”—we return to old ideas (e.g., reactive programming’s focus on hardware) but with deeper sophistication.  
+
+
+## Final Thoughts  
+Understanding technical evolution is more than history—it’s a playbook for innovation. When you encounter a modern tool (Kubernetes, GraphQL, vector databases), ask: *What problem does this solve? How does it build on past solutions?*  
+
+In future articles, we’ll dive deeper into applying these paradigms (e.g., true object-oriented design). For now, let these stories of progress fuel your curiosity—every “new” technology has roots in decades of trial and error.

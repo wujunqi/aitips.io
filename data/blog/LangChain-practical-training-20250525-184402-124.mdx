@@ -1,0 +1,349 @@
+---
+title: 'LangChain in Action: Memory, Chatbots, and Social Outreach Tools'
+date: '2024-09-15'
+tags: ['LangChain', 'LLM', 'Memory', 'Chatbot', 'Agents']
+series: "LangChain Practical Guides"
+categories: "ai"
+summary: 'This guide explores LangChain’s core components (memory, chains, agents, tools) through three real-world projects: building conversation memory, creating a domain-specific chatbot, and developing a social outreach tool for influencer collaboration.'
+images:
+  [
+    '/static/images/banners/80.jpeg',
+  ]
+authors: ['default']
+---
+
+# LangChain in Action: Memory, Chatbots, and Social Outreach Tools  
+LangChain revolutionizes LLM-powered application development with modular components like **memory**, **chains**, **agents**, and **tools**. In this guide, we’ll use three practical projects to demonstrate how these components work together:  
+
+
+## 1. Conversation Memory: Making LLMs "Remember"  
+By default, LLMs are stateless—each API call is independent. For chatbots or conversational agents, **memory** is critical to retain context between interactions. Let’s explore LangChain’s memory strategies.  
+
+
+### 1.1 The `ConversationChain` Foundation  
+`ConversationChain` structures dialogues with `Human`/`AI` prefixes and a `{history}` variable to track context. Here’s a basic example:  
+
+```python
+from langchain import OpenAI
+from langchain.chains import ConversationChain
+
+llm = OpenAI(temperature=0.5, model_name="gpt-3.5-turbo-instruct")
+conv_chain = ConversationChain(llm=llm)
+
+# Inspect the prompt template
+print(conv_chain.prompt.template)
+```  
+
+Output (simplified):  
+```text
+The following is a friendly conversation between a human and an AI...  
+Current conversation:  
+{history}  
+Human: {input}  
+AI:  
+```  
+
+- `{history}` stores past interactions.  
+- `{input}` captures new user queries.  
+
+
+### 1.2 Memory Strategies: Buffer, Window, Summary, Hybrid  
+LangChain offers four core memory types. Let’s compare them:  
+
+
+#### 1.2.1 `ConversationBufferMemory`  
+Stores **full conversation history** (all `Human`/`AI` exchanges). Ideal for short dialogues but risks exceeding LLM token limits.  
+
+```python
+from langchain.chains.conversation.memory import ConversationBufferMemory
+
+conversation = ConversationChain(
+    llm=llm,
+    memory=ConversationBufferMemory()
+)
+
+# Interaction 1
+conversation("My sister’s birthday is tomorrow—I need a bouquet.")
+# Interaction 2
+conversation("She likes pink roses.")
+# Interaction 3 (context retained)
+response = conversation("Do you remember why I needed flowers?")
+print(response)  # AI recalls: "Your sister’s birthday..."
+```  
+
+
+#### 1.2.2 `ConversationBufferWindowMemory`  
+Retains only the **last `k` interactions** (truncates older history). Reduces token usage but forgets distant context.  
+
+```python
+from langchain.chains.conversation.memory import ConversationBufferWindowMemory
+
+conversation = ConversationChain(
+    llm=llm,
+    memory=ConversationBufferWindowMemory(k=1)  # Keep 1 recent interaction
+)
+```  
+
+
+#### 1.2.3 `ConversationSummaryMemory`  
+Summarizes **entire history** into a concise text (using an LLM). Reduces token count for long dialogues but adds summarization cost.  
+
+```python
+from langchain.chains.conversation.memory import ConversationSummaryMemory
+
+conversation = ConversationChain(
+    llm=llm,
+    memory=ConversationSummaryMemory(llm=llm)  # LLM summarizes history
+)
+```  
+
+
+#### 1.2.4 `ConversationSummaryBufferMemory`  
+Hybrid approach: Summarizes **old interactions** but keeps **recent interactions** in full. Balances context retention and token efficiency.  
+
+```python
+from langchain.chains.conversation.memory import ConversationSummaryBufferMemory
+
+conversation = ConversationChain(
+    llm=llm,
+    memory=ConversationSummaryBufferMemory(llm=llm, max_token_limit=300)
+)
+```  
+
+
+### 1.3 Memory Comparison (Mermaid Mindmap)  
+```mermaid
+mindmap
+  root(Memory Strategies)
+    Buffer["Buffer Memory&lt;br /&gt;- Full history&lt;br /&gt;- High token cost&lt;br /&gt;- Best for short chats"]
+    Window["Window Memory&lt;br /&gt;- Last k interactions<br />- Truncates old context<br />- Balances cost/context"]
+    Summary["Summary Memory&lt;br /&gt;- LLM summarizes history<br />- Low token cost for long chats<br />- Adds latency"]
+    Hybrid["Hybrid (Summary+Buffer)&lt;br /&gt;- Summarize old, keep recent<br />- Most flexible<br />- Moderate cost"]
+```  
+
+
+## 2. Building a Domain-Specific Chatbot  
+Let’s build a chatbot for *Bloomify* (a fictional North American florist) that:  
+- Remembers past conversations.  
+- Answers questions using Bloomify’s internal documents (via Retrieval-Augmented Generation, RAG).  
+
+
+### 2.1 Step 1: Basic Stateless Chatbot  
+Start with `ChatOpenAI` for simple Q&A:  
+
+```python
+from langchain.chat_models import ChatOpenAI
+from langchain.schema import HumanMessage, SystemMessage
+
+chat = ChatOpenAI()
+messages = [
+    SystemMessage(content="You are a florist expert."),
+    HumanMessage(content="My friend’s wedding needs subtle flowers. Suggestions?")
+]
+response = chat(messages)
+print(response.content)  # Suggests lilies, baby’s breath, etc.
+```  
+
+
+### 2.2 Step 2: Add Memory with `ConversationBufferMemory`  
+Make the chatbot retain context:  
+
+```python
+from langchain.memory import ConversationBufferMemory
+from langchain.prompts import ChatPromptTemplate, MessagesPlaceholder
+from langchain.chains import LLMChain
+
+class ChatbotWithMemory:
+    def __init__(self):
+        self.llm = ChatOpenAI()
+        self.prompt = ChatPromptTemplate(
+            messages=[
+                SystemMessagePromptTemplate.from_template("You are a florist expert. Keep answers under 30 words."),
+                MessagesPlaceholder(variable_name="chat_history"),  # Tracks history
+                HumanMessagePromptTemplate.from_template("{question}")
+            ]
+        )
+        self.memory = ConversationBufferMemory(memory_key="chat_history", return_messages=True)
+        self.conversation = LLMChain(llm=self.llm, prompt=self.prompt, memory=self.memory)
+
+    def chat_loop(self):
+        print("Chatbot started! Type 'exit' to quit.")
+        while True:
+            user_input = input("You: ")
+            if user_input.lower() == 'exit':
+                break
+            response = self.conversation({"question": user_input})
+            print(f"Bot: {response['text']}")
+
+if __name__ == "__main__":
+    bot = ChatbotWithMemory()
+    bot.chat_loop()
+```  
+
+
+### 2.3 Step 3: Add Document Retrieval (RAG)  
+Enable the chatbot to answer using Bloomify’s internal docs (e.g., product catalogs, policies) with `ConversationalRetrievalChain` and Qdrant (a vector database):  
+
+```python
+from langchain.document_loaders import PyPDFLoader, Docx2txtLoader, TextLoader
+from langchain.text_splitter import RecursiveCharacterTextSplitter
+from langchain.embeddings import OpenAIEmbeddings
+from langchain.vectorstores import Qdrant
+from langchain.chains import ConversationalRetrievalChain
+import os
+
+class ChatbotWithRetrieval:
+    def __init__(self, docs_dir):
+        # Load and split documents
+        documents = []
+        for file in os.listdir(docs_dir):
+            file_path = os.path.join(docs_dir, file)
+            if file.endswith('.pdf'):
+                documents.extend(PyPDFLoader(file_path).load())
+            elif file.endswith(('.docx', '.doc')):
+                documents.extend(Docx2txtLoader(file_path).load())
+            elif file.endswith('.txt'):
+                documents.extend(TextLoader(file_path).load())
+        
+        text_splitter = RecursiveCharacterTextSplitter(chunk_size=200, chunk_overlap=0)
+        splits = text_splitter.split_documents(documents)
+
+        # Create vector store
+        self.vectorstore = Qdrant.from_documents(
+            documents=splits,
+            embedding=OpenAIEmbeddings(),
+            location=":memory:",
+            collection_name="bloomify_docs"
+        )
+
+        # Initialize LLM and memory
+        self.llm = ChatOpenAI()
+        self.memory = ConversationSummaryMemory(llm=self.llm, memory_key="chat_history", return_messages=True)
+
+        # Build retrieval chain
+        retriever = self.vectorstore.as_retriever()
+        self.qa_chain = ConversationalRetrievalChain.from_llm(
+            self.llm,
+            retriever=retriever,
+            memory=self.memory
+        )
+
+    def chat_loop(self):
+        print("Bloomify Chatbot (with docs)! Type 'exit' to quit.")
+        while True:
+            user_input = input("You: ")
+            if user_input.lower() == 'exit':
+                break
+            response = self.qa_chain(user_input)
+            print(f"Bot: {response['answer']}")
+
+if __name__ == "__main__":
+    bot = ChatbotWithRetrieval(docs_dir="bloomify_docs")
+    bot.chat_loop()
+```  
+
+
+## 3. Social Outreach Tool with Agents & Custom Tools  
+Build a tool to find Twitter influencers for Bloomify, retrieve their info, and generate outreach messages.  
+
+
+### 3.1 Step 1: Find Influencers with Agents  
+Use a `ZERO_SHOT_REACT_DESCRIPTION` agent to find Twitter UIDs of flower enthusiasts (e.g., “rose lovers”):  
+
+```python
+from langchain.agents import initialize_agent, Tool
+from langchain.chat_models import ChatOpenAI
+from langchain.prompts import PromptTemplate
+from langchain.utilities import SerpAPIWrapper
+
+# Custom SerpAPI to return Twitter URLs (not snippets)
+class CustomSerpAPIWrapper(SerpAPIWrapper):
+    @staticmethod
+    def _process_response(res: dict) -> str:
+        # Override to extract URLs (full implementation in repo)
+        snippets = []
+        if "organic_results" in res:
+            first_result = res["organic_results"][0]
+            if "link" in first_result:
+                snippets.append(first_result["link"])
+        return str(snippets)
+
+def get_twitter_uid(flower: str):
+    search = CustomSerpAPIWrapper()
+    return search.run(f"Twitter profile of {flower} enthusiast")
+
+# Agent setup
+llm = ChatOpenAI(temperature=0, model_name="gpt-3.5-turbo")
+tools = [
+    Tool(
+        name="GetTwitterUID",
+        func=get_twitter_uid,
+        description="Useful for finding a Twitter user’s UID related to {flower}."
+    )
+]
+
+agent = initialize_agent(
+    tools, llm, agent=AgentType.ZERO_SHOT_REACT_DESCRIPTION, verbose=True
+)
+
+prompt = PromptTemplate(
+    input_variables=["flower"],
+    template="Find a Twitter UID for someone passionate about {flower}."
+)
+
+uid = agent.run(prompt.format(flower="roses"))
+print(f"Found UID: {uid}")
+```  
+
+
+### 3.2 Step 2: Scrape Influencer Info  
+Use a custom scraper to fetch public Twitter profile data (e.g., bio, follower count) using the UID:  
+
+```python
+import requests
+import json
+
+def scrape_twitter(uid: str):
+    url = f"https://twitter.com/i/api/graphql/...?variables={{\"userId\":\"{uid}\"}}"  # Simplified API call
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
+    response = requests.get(url, headers=headers)
+    return json.loads(response.text)
+
+def get_influencer_data(uid: str):
+    data = scrape_twitter(uid)
+    # Clean data (remove non-essential fields)
+    return data
+
+# Integrate into the toolchain (extend agent with this tool)
+```  
+
+
+### 3.3 Step 3: Generate Outreach Messages  
+Use an LLM to draft a personalized collaboration message:  
+
+```python
+from langchain.chains import LLMChain
+from langchain.prompts import PromptTemplate
+
+outreach_prompt = PromptTemplate(
+    input_variables=["bio", "flower"],
+    template="Write a friendly message to {bio} to partner with Bloomify for {flower} promotions. Keep it under 150 words."
+)
+
+outreach_chain = LLMChain(llm=llm, prompt=outreach_prompt)
+message = outreach_chain.run(bio=cleaned_bio, flower="roses")
+print(message)
+```  
+
+
+## Key Takeaways  
+LangChain’s modular design empowers you to build complex LLM apps with ease:  
+- **Memory** ensures context-aware interactions.  
+- **Chains** orchestrate multi-step workflows.  
+- **Agents** automate tool selection for complex tasks.  
+- **Retrieval** injects domain-specific knowledge.  
+
+Whether building chatbots, influencer tools, or custom LLM solutions, LangChain reduces boilerplate and accelerates development. Dive deeper with the [official docs](https://python.langchain.com/)!  
+
+
+*Note: Code examples are simplified for clarity. Full implementations (including API keys, error handling, and production safeguards) are available in the companion repository.*

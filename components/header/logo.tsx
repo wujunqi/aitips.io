@@ -20,7 +20,7 @@ export function Logo({ className }: { className?: string }) {
         alt={SITE_METADATA.headerTitle}
         width={100}
         height={100}
-        className="h-9 w-9 rounded-xl"
+        className="h-10 w-10 rounded-xl"
         loading="eager"
       />
     </Link>

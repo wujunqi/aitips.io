@@ -1,0 +1,212 @@
+---
+title: "Evolution of E-commerce Architecture: From Monolith to Microservices to Mid Office"
+date: "2025-05-25"
+tags: ["Microservices", "High Availability", "Mid Office", "Architecture"]
+series: "Analysis of practical architecture cases"
+categories: "backend"
+summary: "This article explores the architectural evolution of e-commerce systems, covering monolith decomposition into microservices, high availability strategies, and mid office implementation to balance speed and stability in modern digital platforms."
+images: ["/static/images/banners/65.jpeg"]
+authors: ["default"]
+---
+
+In the early days of e-commerce, many companies relied on monolithic applications with a single centralized database. While this simplified initial development, scaling and maintaining such systems became increasingly challenging as business complexity grew. This article walks through three critical architectural evolutions—**monolith-to-microservices transformation**, **high availability (HA) strategies**, and **mid office implementation**—drawing from real-world e-commerce practices to illustrate how to balance speed, stability, and scalability.  
+
+
+## Part 1: Migrating Monolith to Microservices  
+Monolithic systems often suffer from tight coupling between application code and database tables. A single database might host hundreds of tables, with complex cross-table joins scattered across multiple modules. Refactoring such systems into microservices requires careful planning to avoid service disruptions. Let’s examine a real-world inventory microservice transformation.  
+
+
+### Challenges in Monolithic Systems  
+- **Tight Coupling**: Code modules and database tables have messy many-to-many dependencies, making it hard to define service boundaries.  
+- **Live System Constraints**: Refactoring must not disrupt ongoing business operations.  
+
+
+### Case Study: Inventory Microservice Transformation  
+Imagine an e-commerce platform where inventory data resides in a monolithic "product database" alongside product catalogs, pricing, and vendor info. The goal: isolate inventory logic into a standalone microservice while ensuring seamless transition.  
+
+#### Phase 1: Preparation  
+mermaid  
+flowchart LR  
+    A[Preparation Phase] --> A1[Table Scoping&lt;br /&gt;Identify tables for the microservice]  
+    A --> A2[SQL Collection&lt;br /&gt;Gather all SQLs accessing target tables]  
+    A --> A3[SQL Splitting&lt;br /&gt;Separate cross-table joins into single-table queries]  
+
+1. **Table Scoping**  
+   Identify tables exclusively handling inventory (e.g., self-operated stock, merchant virtual stock, promo stock). For our case, 15 tables (including sharded tables) were selected—they shared strong internal relationships but minimal dependencies on other tables (e.g., product details).  
+   *Why tables first?* Tables are concrete and easier to scope than abstract business capabilities, avoiding fragmented data ownership.  
+
+2. **SQL Collection**  
+   Gather all SQL queries from business systems that access these inventory tables, documenting their use cases and query frequencies. Teams use standardized templates (e.g., Excel) to collect this data.  
+
+3. **SQL Splitting**  
+   Break down cross-table joins (e.g., a query fetching product details *and* stock levels) into separate queries. For example, split `SELECT * FROM products JOIN stock ON ...` into `SELECT * FROM products` and `SELECT * FROM stock`, then let the microservice aggregate results. This severs direct dependencies between inventory and non-inventory tables.  
+
+
+#### Phase 2: Implementation  
+mermaid  
+flowchart LR  
+    B[Implementation Phase] --> B1[Microservice Development&lt;br /&gt;Design APIs, develop & test]  
+    B --> B2[Service Integration&lt;br /&gt;Replace legacy SQL with microservice APIs]  
+    B --> B3[Database Isolation&lt;br /&gt;Migrate tables to independent database]  
+
+4. **Microservice Development**  
+   Design reusable APIs around the collected SQLs (e.g., `GetStockLevel(productId)`, `ReserveStock(orderId)`). Prioritize functionality over perfection—optimizations can come later, as long as APIs remain stable.  
+
+5. **Service Integration**  
+   Business teams gradually replace legacy SQL calls with microservice API requests. This phased rollout minimizes risk: if issues arise, teams can fall back to the old system.  
+
+6. **Database Isolation**  
+   Once all systems use the microservice, migrate inventory tables to a dedicated database. This physically decouples inventory from the monolith, reducing load on the original database and enabling independent scaling (e.g., adding servers during peak sales).  
+
+
+### Key Takeaways for Microservice Migration  
+- **Phased Execution**: Split work into preparation (scoping, SQL handling) and implementation (service build, integration, database move) to manage complexity.  
+- **Cross-Team Collaboration**: Service teams partner with business teams to validate table scoping, resolve SQL splitting issues, and refine APIs.  
+- **Leadership Alignment**: Executive sponsorship ensures teams prioritize refactoring amid new feature work.  
+
+
+## Part 2: Ensuring High Availability in Distributed Systems  
+Microservices introduce new failure points (network latency, service outages, resource exhaustion). Let’s explore how to design for resilience.  
+
+
+### Understanding Failure Modes  
+Distributed systems fail in three ways:  
+1. **Resource Unavailability**: Network partitions, server hardware failures.  
+2. **Resource Exhaustion**: Traffic spikes overwhelm capacity (e.g., database connections max out).  
+3. **Functional Bugs**: Code errors, incompatible APIs, or unstable middleware.  
+
+
+### High Availability Design Principles  
+To combat these, adopt a layered strategy:  
+
+1. **Redundancy & No Single Points of Failure**  
+   - Deploy multiple instances of critical components (e.g., load balancers with active-passive failover).  
+   - Use multi-region data centers to survive natural disasters.  
+
+2. **Horizontal Scaling**  
+   - For stateless layers (web servers, microservices), add instances to handle traffic.  
+   - For stateful layers (databases), use sharding or read replicas (e.g., MySQL read replicas for reporting).  
+
+3. **Flexible Transactions (BASE Over ACID)**  
+   Prioritize *basic availability* and *eventual consistency* over strict ACID guarantees. Use async messaging (e.g., Kafka) to sync data across services, accepting temporary inconsistencies to maintain uptime.  
+
+4. **Degradation Mechanisms**  
+   - **Rate Limiting**: Reject excess traffic at the ingress layer (e.g., Nginx rate limits).  
+   - **Circuit Breaking**: Stop calling failing services (e.g., Hystrix in Spring Cloud).  
+   - **Feature Toggles**: Disable non-critical features (e.g., email notifications) during outages.  
+
+5. **Comprehensive Monitoring**  
+   Track metrics (latency, error rates, resource usage) and set alerts. Tools like Prometheus, Grafana, and PagerDuty enable proactive issue resolution.  
+
+
+### HA Practices Across Layers  
+mermaid  
+flowchart TB  
+    Client --> Ingress[Ingress Layer&lt;br /&gt;Load Balancer, Router]  
+    Ingress --> Web[Web Layer&lt;br /&gt;Stateless App Servers]  
+    Web --> Services[Service Layer&lt;br /&gt;Internal Microservices]  
+    Services --> DB[Database&lt;br /&gt;Stateful Storage]  
+    Services --> Cache[Cache&lt;br /&gt;Redis, Memcached]  
+    Services --> MQ[Message Queue&lt;br /&gt;Kafka, RabbitMQ]  
+    style Ingress fill:#f96,stroke:#333,stroke-width:2px  
+    style Web fill:#9f6,stroke:#333,stroke-width:2px  
+    style Services fill:#69f,stroke:#333,stroke-width:2px  
+    style DB fill:#f69,stroke:#333,stroke-width:2px  
+    style Cache fill:#96f,stroke:#333,stroke-width:2px  
+    style MQ fill:#6f9,stroke:#333,stroke-width:2px  
+    note right of Client: Failure Points: Network, Hardware, Code Bugs, Resource Limits  
+
+Let’s map these principles to a typical e-commerce request flow:  
+
+- **Client → Ingress Layer**  
+  Use multi-ISP network links (e.g., Verizon + AT&T) for redundancy. Deploy load balancers (Nginx, HAProxy) with active-passive failover via Keepalived.  
+
+- **Ingress → Web Layer**  
+  Scale stateless web servers horizontally. Load balancers route traffic to healthy instances and perform health checks. Implement rate limiting here to prevent overload.  
+
+- **Web → Service Layer**  
+  Microservices also scale horizontally. Use service meshes (e.g., Istio) or discovery tools (Eureka) for load balancing. Apply circuit breaking to failing services (e.g., Hystrix thread pools isolate faulty services).  
+
+- **Service → Resources (DB, Cache, MQ)**  
+  - **Databases**: Use master-slave replication (MySQL MHA for auto-failover) and read replicas. For write-heavy workloads, shard databases.  
+  - **Caches**: Deploy Redis clusters with data replication for failover.  
+  - **Message Queues**: Use Kafka with multi-broker clusters and partition replication.  
+
+
+## Part 3: Mid Office: Bridging Frontend Agility and Backend Stability  
+Frontend teams need to iterate quickly (e.g., launching a new promo campaign), while backend systems (ERP, CRM) demand stability. The *mid office* solves this gap.  
+
+
+### Frontend vs Backend: A Tension to Resolve  
+- **Frontend (Customer-Facing)**: Requires rapid experimentation (A/B tests, new UIs) but depends on backend data.  
+- **Backend (Internal Systems)**: Prioritizes stability (e.g., ERP for order fulfillment) but evolves slowly.  
+
+Directly connecting frontend and backend leads to inefficiency—like building desktop apps that interact directly with hardware (no OS). The mid office acts as the "operating system" for business capabilities.  
+
+
+### What Is a Mid Office?  
+The mid office wraps backend systems into reusable, frontend-friendly services. For example, a retail chain might have legacy ERP systems. The mid office:  
+- Exposes standardized APIs for product catalogs, pricing, and inventory.  
+- Encapsulates business rules (e.g., "inventory checks must account for store-level stock and warehouse reserves").  
+- Maintains its own data layer for caching and consistency, reducing direct backend load.  
+
+
+### When to Adopt a Mid Office?  
+Switch from a "vertical" (siloed business lines) to a "horizontal" (shared capabilities) architecture when:  
+- **Business Lines ≥ 3**: Redundant code across teams becomes costly (e.g., ride-hailing apps with taxi, rideshare, delivery).  
+- **High Similarity Between Lines**: Shared logic (e.g., order processing, user authentication) exists across business units.  
+
+
+### Implementing a Mid Office: Layered Architecture  
+mermaid  
+flowchart TB  
+    Channels[Channels & Apps&lt;br /&gt;Web, Mobile, Open API] --> Gateway[Gateway&lt;br /&gt;Auth, Routing, Transformation]  
+    Gateway --> AppPlatform[App Platform&lt;br /&gt;Service Orchestration, Feature Aggregation]  
+    AppPlatform --> MidOffice[Business Mid Office&lt;br /&gt;Generic Services, Aggregated Services]  
+    MidOffice --> Adapters[Adapters&lt;br /&gt;Connect to Legacy Systems]  
+    Adapters --> Backend[Backend Systems&lt;br /&gt;ERP, CRM, WMS]  
+    style Channels fill:#f96,stroke:#333,stroke-width:2px  
+    style Gateway fill:#9f6,stroke:#333,stroke-width:2px  
+    style AppPlatform fill:#69f,stroke:#333,stroke-width:2px  
+    style MidOffice fill:#f69,stroke:#333,stroke-width:2px  
+    style Adapters fill:#96f,stroke:#333,stroke-width:2px  
+    style Backend fill:#6f9,stroke:#333,stroke-width:2px  
+
+A typical mid office has four layers:  
+
+1. **Channels & Apps**  
+   Customer-facing touchpoints (mobile apps, web, third-party APIs).  
+
+2. **Gateway**  
+   Secures external traffic, routes requests, and transforms data (e.g., gRPC to REST).  
+
+3. **App Platform**  
+   Orchestrates microservices for specific use cases (e.g., "order placement" workflow).  
+
+4. **Business Mid Office**  
+   - *Generic Services*: Reusable capabilities (product, pricing, inventory).  
+   - *Aggregated Services*: Combinations of generic services (e.g., "product detail page" service).  
+
+5. **Backend Adapters**  
+   Connect mid office to legacy systems (e.g., sync ERP product data with mid office catalog).  
+
+
+### Mid Office as Microservices 2.0  
+Microservices focus on decomposing monoliths; mid offices *platformize* microservices into reusable business capabilities. For example, a "product center" in the mid office includes:  
+- Core CRUD APIs for products.  
+- A built-in admin dashboard for merchandisers.  
+- Monitoring and alerting for performance.  
+
+
+## Conclusion: Architect for Evolution, Not Perfection  
+From monoliths to microservices to mid offices, each architectural shift addresses specific pain points:  
+- *Monolith → Microservices*: Solves scaling and maintainability.  
+- *Microservices → HA*: Ensures reliability in distributed systems.  
+- *HA → Mid Office*: Balances frontend speed and backend stability.  
+
+Key lessons:  
+- **Incremental Change**: Refactor monoliths in phases (like the inventory microservice case).  
+- **Resilience by Design**: Build redundancy, scaling, and degradation into every layer.  
+- **Business-Centric Abstraction**: Let mid offices turn backend complexity into frontend velocity.  
+
+By embracing these evolutions, teams create systems that scale with business growth while staying agile enough to meet customer demands.

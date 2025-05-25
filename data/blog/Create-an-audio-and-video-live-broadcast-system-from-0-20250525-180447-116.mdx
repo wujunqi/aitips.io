@@ -1,0 +1,235 @@
+---
+title: "Deep Dive into Medooze: Building Scalable Real-Time Video Systems with WebRTC and SFU"
+date: "2025-05-25"
+tags: ["WebRTC", "Medooze", "SFU", "Real-Time Communication", "Live Streaming"]
+series: "Build Real-Time Video Systems from Scratch"
+categories: "backend"
+summary: "Explore Medooze's event-driven architecture, ICE/DTLS connections, packet routing, multi-CDN live streaming, and WebRTC multi-party interactions. Learn how to architect scalable real-time video systems for broadcasting and conferencing."
+images: ["/static/images/banners/59.jpeg"]
+authors: ["default"]
+---
+
+Real-time video applications—from live streaming to video conferencing—demand robust infrastructure to handle low latency, high concurrency, and secure media transport. **Medooze**, a popular Selective Forwarding Unit (SFU) framework, powers these systems with its efficient event-driven architecture, WebRTC integration, and scalable media handling. In this guide, we’ll dissect Medooze’s core technologies, extend them to large-scale live streaming with multi-CDN strategies, and explore how it enables WebRTC-based multi-party interactions.  
+
+
+### 1. Asynchronous I/O: The Engine of Medooze’s Event-Driven Design  
+At the heart of Medooze’s performance is its **asynchronous I/O event model**, which efficiently manages network and disk operations without blocking threads. Think of it like a car’s engine: just as an engine powers multiple systems (transmission, electrical, ignition), Medooze’s `EventLoop` coordinates network sockets, timers, and background tasks.  
+
+
+#### How `poll()` Drives Asynchronous I/O  
+In Linux, all I/O operations (files, sockets) use *file descriptors (fd)*. Medooze leverages the `poll()` system call to monitor multiple fds for read/write events. Here’s how it works:  
+
+```c
+#include &lt;poll.h&gt;
+int poll(struct pollfd *fds, nfds_t nfds, int timeout);
+
+struct pollfd {
+  int   fd;         // File descriptor to monitor
+  short events;     // Events to watch (e.g., POLLIN for read, POLLOUT for write)
+  short revents;    // Events that occurred (populated by poll())
+};
+```  
+
+- `fds`: Array of `pollfd` structures defining which fds to monitor and for which events.  
+- `nfds`: Number of entries in `fds`.  
+- `timeout`: Milliseconds to wait for events ( `-1` = infinite, `0` = non-blocking).  
+
+`poll()` is *synchronous* (it blocks the calling thread) but enables *asynchronous I/O* by waking up when:  
+1. A monitored fd has data to read/write.  
+2. A timer expires.  
+
+
+#### Key Components of Medooze’s `EventLoop`  
+Medooze’s `EventLoop` uses `poll()` as its “cylinder,” augmented by components for edge cases and efficiency:  
+
+```mermaid
+flowchart LR
+    A[EventLoop] --> B[poll]
+    B --> C[pipe]
+    B --> D[Listener]
+    B --> E[SendBuffer]
+    B --> F[Task Queue]
+    B --> G[TimerQueue]
+    B --> H[RTPBundleTransport]
+    C --> B:::wake  // Pipe wakes poll() on demand
+    F --> B:::task  // Async tasks trigger poll()
+    G --> B:::timer // Timers wake poll() on expiry
+```  
+
+- **`pipe`**: Forces `poll()` to wake up (e.g., for urgent tasks).  
+- **`Listener`**: Interface for processing packets from fds.  
+- **`SendBuffer`**: Queues outgoing packets, flushed when `POLLOUT` events fire.  
+- **`Task Queue`**: Runs background logic (e.g., session management) without blocking I/O.  
+- **`TimerQueue`**: Manages delayed tasks (e.g., retry logic).  
+- **`RTPBundleTransport`**: Handles UDP sockets for RTP/RTCP, DTLS, and STUN traffic.  
+
+
+### 2. ICE/DTLS: Secure Peer-to-SFU Connections  
+For WebRTC clients to send/receive media, Medooze establishes **ICE (Interactive Connectivity Establishment)** and **DTLS (Datagram Transport Layer Security)** connections. Here’s the lifecycle:  
+
+
+#### Step-by-Step Connection Setup  
+When a client (e.g., a meeting participant) joins, Medooze orchestrates these steps:  
+
+```mermaid
+sequenceDiagram
+    participant P as Participant (WebRTC Client)
+    participant MS as MediaServer
+    participant E as Endpoint
+    participant RT as RTPBundleTransport
+    participant DIT as DTLSICETransport
+
+    P->>MS: createEndpoint() // Request a media endpoint
+    MS->>E: Initialize Endpoint
+    E->>RT: Create RTPBundleTransport
+    RT->>RT: init() // Bind UDP port, start EventLoop
+    E->>P: Endpoint is ready
+    P->>E: createTransport() // Request DTLS-ICE transport
+    E->>DIT: Initialize DTLSICETransport
+    DIT->>DIT: Setup DTLS (certificates, SRTP, DataChannels)
+```  
+
+1. **Endpoint Creation**: The `MediaServer` creates an `Endpoint` to manage network traffic for the client.  
+2. **RTPBundleTransport Initialization**: The `Endpoint` spawns an `RTPBundleTransport`, which binds a UDP port and starts an `EventLoop` with `poll()`.  
+3. **DTLS-ICE Handshake**: `DTLSICETransport` negotiates encryption (via DTLS) and network paths (via ICE), ensuring secure, optimized media transport.  
+
+
+### 3. SFU Packet Routing: From Ingest to Distribution  
+Once connected, Medooze routes media packets between broadcasters and viewers using `IncomingStream` (for received media) and `OutgoingStream` (for forwarded media).  
+
+
+#### Packet Flow Through Medooze  
+Here’s how a broadcaster’s video packet reaches a viewer:  
+
+```mermaid
+flowchart TB
+    A[Broadcaster Packet] --> B[EventLoop (UDP Receive)]
+    B --> C[RTPBundleTransport]
+    C --> D[ICERemoteCandidate]
+    D --> E{Packet Type?}
+    E -- DTLS --> F[DTLSConnection] // Handle handshake
+    E -- Media --> G[DTLSICETransport]
+    G --> H[SRTPSession: unprotect_rtp] // Decrypt media
+    H --> I[RTPLostPackets] // Track packet loss
+    I --> J[RTPIncomingSourceGroup] // Group streams
+    J --> K[RTPOutgoingSourceGroup] // Forward to subscribers
+    K --> L[RTPStreamTransponder] // RTCP logic
+    L --> M[DTLSICETransport]
+    M --> N[SRTPSession: protect_rtp] // Encrypt for viewer
+    N --> C
+    C --> B
+    B --> O[Viewer (UDP Send)]
+```  
+
+- **Ingest**: The `EventLoop` receives UDP packets, passing them to `RTPBundleTransport`.  
+- **Decryption & Validation**: `DTLSICETransport` decrypts media with `SRTPSession` and checks for loss with `RTPLostPackets`.  
+- **Distribution**: `RTPIncomingSourceGroup` forwards media to `RTPOutgoingSourceGroup` instances (one per viewer), which encrypt and send the stream back through `EventLoop`.  
+
+
+### 4. Scaling Live Streaming with Multi-CDN Architecture  
+For “massive” live streams (e.g., 10,000+ viewers), Medooze integrates with **multiple CDNs** (Content Delivery Networks) to ensure global reach and fault tolerance.  
+
+
+#### Why Multi-CDN?  
+- **Redundancy**: If one CDN fails, traffic shifts to others.  
+- **Latency**: Serve viewers from the nearest CDN edge node.  
+- **Cost Optimization**: Use cost-effective CDNs for non-critical regions.  
+
+
+#### Architecture with Multi-CDN  
+A signaling server manages CDN selection (e.g., Akamai, Cloudflare, Fastly) based on traffic rules (e.g., geographic region, cost).  
+
+```mermaid
+flowchart LR
+    A[Broadcaster] --> B[RTMP Push]
+    B --> C{CDN Selector&lt;br /&gt;(Signaling Server)}
+    C --> D[CDN 1 (Akamai)]
+    C --> E[CDN 2 (Cloudflare)]
+    C --> F[CDN 3 (Fastly)]
+    D --> G[Viewer]
+    E --> G
+    F --> G
+```  
+
+- **Broadcaster Workflow**: The broadcaster uses OBS (PC) or a custom mobile app to push RTMP streams to the signaling server, which routes to the best CDN.  
+- **Viewer Workflow**: Viewers pull streams from the nearest CDN edge node via HLS or DASH.  
+
+
+### 5. Broadcaster & Viewer Client Architectures  
+Building robust clients requires balancing performance, features, and cross-platform support.  
+
+
+#### Broadcaster Client Layers  
+Mobile/desktop broadcasters use a 3-layer architecture:  
+
+```mermaid
+flowchart TB
+    A[Capture Layer&lt;br /&gt;Audio/Video Hardware] --> B[Encode Layer&lt;br /&gt;AAC (Audio), H.264 (Video)<br />HW/SW Encoding]
+    B --> C[Processing Layer&lt;br /&gt;Preview, Beauty Filters (OpenGL/Metal)]
+    C --> D[Transport Layer&lt;br /&gt;RTMP + Signaling (WebSocket)]
+    D --> E[CDN]
+```  
+
+- **Capture**: Access device cameras/microphones.  
+- **Encode**: Compress media (hardware encoding saves CPU; software encoding offers flexibility).  
+- **Processing**: Preview video and apply filters (e.g.,美颜 via OpenGL shaders).  
+- **Transport**: Send RTMP streams to CDNs and use WebSocket for signaling (e.g., room creation, stream metadata).  
+
+
+#### Viewer Client Simplification  
+Viewers rely on prebuilt players (no need for encoding/processing):  
+
+```mermaid
+flowchart TB
+    A[Signaling (WebSocket)] --> B[Player Integration&lt;br /&gt;ExoPlayer (Android), AVPlayer (iOS), VLC (Desktop), HLS.js (Web)]
+    B --> C[Analytics Layer&lt;br /&gt;Track Playback Metrics]
+    A --> D[CDN]
+    D --> B
+```  
+
+- **Signaling**: Join rooms, fetch stream URLs.  
+- **Playback**: Use platform-specific players (e.g., ExoPlayer for smooth Android playback).  
+- **Analytics**: Track QoS (buffering, resolution changes) and usage (for billing).  
+
+
+### 6. Traffic Analytics: Billing and QoS  
+To bill viewers and optimize streams, track **playback metrics**:  
+
+| Metric                | Use Case                     |
+|-----------------------|------------------------------|
+| Resolution, Bitrate   | Content quality & cost       |
+| Play/Pause Times      | Calculate active playback    |
+| Buffer Underflow      | Detect卡顿 (buffering)       |
+| Resolution Changes    | Adapt stream quality         |  
+
+#### Example: Traffic Calculation  
+For a viewer watching 30 minutes (with a 5-minute pause):  
+`Traffic (MB) = (25 minutes × 60s/min × bitrate (Mbps)) / 8 (bits→bytes)`  
+
+
+### 7. Medooze for WebRTC Multi-Party Interactions  
+Medooze excels at multi-party conferencing by combining WebRTC, SFU routing, and real-time signaling.  
+
+
+#### End-to-End Workflow  
+1. **Client Joins**: A WebRTC client uses `getUserMedia()` to capture media, then sends a `join` signal via WebSocket.  
+2. **Room Setup**: Medooze creates a room (if new) and allocates an `Endpoint` for media.  
+3. **SDP Negotiation**: Clients and Medooze exchange SDP (Session Description Protocol) to agree on codecs, ports, and encryption.  
+4. **Media Flow**: Each participant’s `IncomingStream` is mirrored to every other participant’s `OutgoingStream` via the SFU.  
+
+
+#### Scaling with `update` Signaling  
+When a new participant joins, Medooze sends an `update` signal to all existing clients, triggering re-negotiation to add the new stream. This ensures everyone sees all participants.  
+
+
+### Conclusion: Build, Test, Scale  
+Medooze’s event-driven architecture, ICE/DTLS security, and SFU routing provide a solid foundation for real-time video. To operationalize it:  
+1. **Deploy Medooze**: Follow [official guides](https://medooze.github.io/media-server/) to compile and run the SFU.  
+2. **Integrate CDNs**: Use Akamai/Cloudflare APIs to build a multi-CDN selector.  
+3. **Optimize Clients**: Leverage hardware encoding, OpenGL filters, and prebuilt players.  
+4. **Monitor Analytics**: Track QoS and usage to refine costs and user experience.  
+
+By mastering these components, you’ll build real-time video systems that scale from intimate calls to massive broadcasts—all while maintaining low latency and robust security.  
+
+
+*Want to dive deeper? Explore Medooze’s [open-source codebase](https://github.com/medooze/media-server) and experiment with WebRTC client implementations. The best learning happens when you build and break things!*

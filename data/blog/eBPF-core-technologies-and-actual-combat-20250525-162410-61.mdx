@@ -1,0 +1,254 @@
+---
+title: "eBPF Deep Dive: Evolution, Interfaces, and Container Security"
+date: "2025-05-25"
+tags: ["eBPF", "Linux Kernel", "Container Security", "System Programming"]
+series: "eBPF Core Technologies"
+categories: "backend"
+summary: "Explore eBPF's evolution from BPF, master its programming interfaces (syscalls, helpers, maps, BTF), and learn to secure containers with real-world eBPF techniques."
+images:
+  [
+    "/static/images/banners/71.jpeg",
+  ]
+authors: ["default"]
+---
+
+eBPF has emerged as a transformative technology in systems programming, enabling developers to extend kernel functionality without recompiling or rebooting. From network optimization to container security, eBPF powers modern cloud-native infrastructure. In this guide, we’ll trace eBPF’s evolution, demystify its core interfaces, and explore how to use it for container security.  
+
+
+## 1. eBPF: From Packet Filter to Kernel Superpower  
+
+### The Origins of BPF  
+eBPF evolved from **Berkeley Packet Filter (BPF)**, a technology introduced in 1992 by Steven McCanne and Van Jacobson. BPF’s genius was executing user-defined packet-filtering logic in a kernel-mode virtual machine, avoiding the overhead of copying packets to user space. Linux adopted BPF in 1997, but it remained limited to networking—until 2014.  
+
+
+### The Rise of eBPF  
+In 2014, Alexei Starovoitov reimagined BPF as **extended BPF (eBPF)**, transforming it into a general-purpose kernel subsystem. Key enhancements included:  
+- A more powerful virtual machine (more registers, larger stack).  
+- **BPF Maps**: Shared memory for kernel-user communication.  
+- Hooks for kernel functions, user-space functions, tracepoints, and security events.  
+
+eBPF is now a top-level Linux kernel subsystem, fueling tools like:  
+- **BCC** and **bpftrace**: For tracing and debugging.  
+- **Cilium**: Cloud-native networking and security.  
+- **Falco**: Runtime security monitoring.  
+- **Katran**: Load balancing.  
+
+```mermaid
+timeline
+    title eBPF Evolution Milestones
+    1992 : BPF Introduced (BSD Packet Filter)
+    1997 : Linux Adopts BPF
+    2014 : eBPF Redesign (General-Purpose Kernel VM)
+    2015+ : BCC/Bpftrace Launch; Cilium/Falco Emerge
+    2020+ : Widespread Cloud-Native Adoption
+```  
+
+
+### How eBPF Works  
+eBPF programs run **event-driven**: they trigger on kernel/user events (syscalls, function calls, network packets). Here’s the lifecycle:  
+
+```mermaid
+flowchart LR
+    A[Write eBPF Code] --> B[Compile to BPF Bytecode (LLVM)]
+    B --> C[Load via `bpf()` Syscall]
+    C --> D[Verifier Checks Safety]
+    D --> E{Pass?}
+    E -->|Yes| F[JIT Compile to Native Code]
+    E -->|No| G[Reject Load]
+    F --> H[Attach to Event]
+    H --> I[Execute on Trigger]
+    I --> J[Store Data in BPF Maps]
+    J --> K[User-Space Reads Maps]
+```  
+
+#### Security Guarantees  
+eBPF’s **verifier** ensures safety:  
+- No infinite loops.  
+- No unsafe kernel function calls.  
+- Restricted stack size (512 bytes by default).  
+- Only privileged processes can load eBPF programs.  
+
+#### Limitations  
+eBPF isn’t perfect:  
+- Kernel version dependencies (use 5.x+ for best support).  
+- Stack size constraints (use maps for large storage).  
+- Kernel data structure changes (solved by BTF/CO-RE, covered later).  
+
+
+## 2. eBPF Programming Interfaces  
+
+To interact with eBPF, you’ll use **user-space tools** (to load programs) and **kernel-space primitives** (eBPF programs themselves). Let’s explore key components.  
+
+
+### BPF System Calls  
+User-space programs interact with eBPF via the `bpf()` system call:  
+```c
+#include &lt;linux/bpf.h&gt;
+int bpf(int cmd, union bpf_attr *attr, unsigned int size);
+```  
+- `cmd`: Operation (e.g., `BPF_PROG_LOAD`, `BPF_MAP_CREATE`).  
+- `attr`: Configuration for the operation.  
+- `size`: Size of `attr`.  
+
+Common `cmd` values (from `bpf_cmd` enum):  
+
+| Command              | Purpose                          |  
+|----------------------|----------------------------------|  
+| `BPF_PROG_LOAD`      | Load an eBPF program into the kernel. |  
+| `BPF_MAP_CREATE`     | Create a BPF map (key-value store). |  
+| `BPF_MAP_LOOKUP_ELEM` | Read from a BPF map.             |  
+| `BPF_PROG_ATTACH`    | Attach an eBPF program to an event (e.g., a kprobe). |  
+
+Kernel versions add new commands—check `include/uapi/linux/bpf.h` for your kernel.  
+
+
+### eBPF Helper Functions  
+eBPF programs can’t call arbitrary kernel functions. Instead, they use **helper functions** for safe interactions:  
+- `bpf_trace_printk()`: Log to `/sys/kernel/debug/tracing/trace_pipe`.  
+- `bpf_probe_read()`: Safely read kernel/user memory (prevents page faults).  
+- `bpf_map_lookup_elem()`: Read from a BPF map.  
+
+To see supported helpers for a program type (e.g., `kprobe`):  
+```bash
+bpftool feature probe | grep "eBPF helpers supported for program type kprobe"
+```  
+
+Key helpers like `bpf_probe_read*()` are critical for memory safety—eBPF’s stack is tiny, so these functions fetch data from external addresses.  
+
+
+### BPF Maps: Shared Kernel-User Storage  
+BPF maps are key-value stores for:  
+- eBPF programs to share data.  
+- User-space tools to read eBPF output.  
+
+#### Creating a Map  
+Use `BPF_MAP_CREATE` in `bpf()`:  
+```c
+int bpf_create_map(enum bpf_map_type map_type,
+                   unsigned int key_size,
+                   unsigned int value_size, 
+                   unsigned int max_entries) {
+  union bpf_attr attr = {
+    .map_type = map_type,
+    .key_size = key_size,
+    .value_size = value_size,
+    .max_entries = max_entries
+  };
+  return bpf(BPF_MAP_CREATE, &attr, sizeof(attr));
+}
+```  
+
+#### Common Map Types  
+
+| Type          | Use Case                          |  
+|---------------|-----------------------------------|  
+| `hash`        | Unordered key-value store.        |  
+| `array`       | Fixed-size array (fast lookups).  |  
+| `perf_event_array` | Connect to perf events. |  
+| `stack_trace` | Capture kernel/user stack traces. |  
+
+#### Managing Maps  
+- Maps are deleted when their file descriptor is closed—use `BPF_OBJ_PIN` to persist them in `/sys/fs/bpf`.  
+- Use `bpftool` to inspect maps:  
+  ```bash
+  bpftool map dump name my_map  # View contents
+  bpftool map update name my_map key 0x123 value 0x456  # Modify
+  ```  
+
+
+### BTF & CO-RE: Cross-Kernel Compatibility  
+eBPF programs often need kernel data structures (e.g., `task_struct`). Before BTF, this required compiling against kernel headers—painful for cross-version compatibility.  
+
+#### BPF Type Format (BTF)  
+Introduced in Linux 5.2, BTF embeds type info in the kernel binary (`vmlinux`). Export types to a header:  
+```bash
+bpftool btf dump file /sys/kernel/btf/vmlinux format c > vmlinux.h
+```  
+Now, eBPF programs `#include "vmlinux.h"` instead of dozens of kernel headers.  
+
+#### CO-RE (Compile Once, Run Everywhere)  
+CO-RE uses BTF to:  
+1. Rewrite memory offsets for different kernel versions.  
+2. Handle data structure changes via `libbpf`.  
+
+This lets eBPF programs run on multiple kernels without recompilation.  
+
+
+## 3. eBPF for Container Security  
+
+Containers share the host kernel, so eBPF—running in the kernel—can monitor and secure them. Let’s see how.  
+
+
+### eBPF Security Capabilities  
+eBPF enables:  
+- **Diagnosis**: Trace kernel/user behavior without stopping containers.  
+- **Detection**: Monitor syscalls, file access, network events for anomalies.  
+- **Enforcement**: Block threats (kill processes, drop packets) in real time.  
+
+Tools like **Tracee** (Aqua Security) and **Falco** (CNCF) use eBPF for container security.  
+
+
+### Analyzing Container Behavior with eBPF  
+Containers use Linux namespaces for isolation. To trace a container’s processes, we track `execve` syscalls and extract namespace info.  
+
+#### Step 1: Trace `execve` in Containers  
+Use `bpftrace` to track new processes and identify their namespace:  
+```bpftrace
+#include &lt;linux/sched.h&gt;
+#include &lt;linux/nsproxy.h&gt;
+#include <linux/utsname.h>
+#include <linux/pid_namespace.h>
+
+BEGIN {
+  printf("%-12s %-8s %-6s %-6s %-8s %s\n", "PIDNS", "CONTAINER", "PPID", "PID", "COMM", "ARGS");
+}
+
+tracepoint:syscalls:sys_enter_execve {
+  $task = (struct task_struct *)curtask;
+  $pidns = $task->nsproxy->pid_ns_for_children->ns.inum;
+  $cname = $task->nsproxy->uts_ns->name.nodename;
+  printf("%-12ld %-8s %-6d %-6d %-8s", (uint64)$pidns, $cname, curtask->parent->pid, pid, comm); 
+  join(args->argv);
+}
+```  
+
+Run the script:  
+```bash
+sudo bpftrace container_exec.bt
+```  
+
+When you run `ls` in a container, output includes the container’s PID namespace and hostname:  
+```
+PIDNS        CONTAINER PPID   PID    COMM     ARGS
+4026532533   my-container 1234  5678  bash    ls --color=auto
+```  
+
+
+### Blocking Malicious Container Activity  
+eBPF can kill suspicious processes or block network traffic. For example, block `bash` commands in containers:  
+```bpftrace
+#include &lt;linux/sched.h&gt;
+#include <linux/nsproxy.h>
+
+tracepoint:syscalls:sys_enter_execve /comm == "bash"/ {
+  $task = (struct task_struct *)curtask;
+  $cname = $task->nsproxy->uts_ns->name.nodename;
+  printf("Killing bash in container %s\n", $cname);
+  signal(9);  // Send SIGKILL
+}
+```  
+
+Run with `--unsafe` (required for signal operations):  
+```bash
+sudo bpftrace --unsafe block_bash.bt
+```  
+
+Now, `bash` commands in containers are terminated instantly.  
+
+
+## Final Thoughts  
+eBPF is a game-changer for systems programming, blending kernel-level power with user-space flexibility. From its roots in packet filtering to modern container security, eBPF’s evolution showcases its adaptability. Mastering its interfaces—system calls, helpers, maps, and BTF—unlocks unprecedented visibility and control over your infrastructure.  
+
+As you explore eBPF, remember: with great power comes great responsibility. Restrict eBPF privileges (e.g., via Linux capabilities) and test programs thoroughly—your kernel’s stability depends on it.  
+
+Whether you’re optimizing networks, debugging production issues, or securing containers, eBPF is your Swiss Army knife for the Linux kernel. Dive in, experiment with tools like BCC and bpftrace, and join the thriving eBPF community shaping the future of cloud-native systems.

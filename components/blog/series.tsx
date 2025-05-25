@@ -55,4 +55,4 @@ export function Series({ title, posts, currentSlug }: SeriesProps) {
       </div>
     </div>
   )
-}
+} 

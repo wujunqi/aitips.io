@@ -1,0 +1,177 @@
+---
+title: 'Scalable Storage Architectures: E-commerce Design, Cache Optimization, and Consistency Tradeoffs'
+date: '2025-05-25'
+tags: ['E-commerce', 'Storage', 'Redis', 'MySQL', 'MongoDB', 'Consistency', 'High Availability']
+series: 'Back-end Storage Practical Course'
+categories: 'backend'
+summary: 'This article explores scalable storage solutions for e-commerce systems, advanced caching strategies for high-traffic scenarios, and balancing consistency and availability in distributed systems. Learn how to use MySQL, Redis, MongoDB, object storage, and design patterns like Cache Aside, Binlog synchronization, and BASE theory to build robust architectures.'
+images:
+  [
+    '/static/images/banners/87.jpeg',
+  ]
+authors: ['default']
+---
+
+E-commerce platforms face unique storage challenges: massive daily traffic (think product detail pages with millions of views) and enormous data volume (from SKUs to media-rich product pages). In this guide, we’ll break down how to design storage architectures that handle scale, then dive into caching strategies for hyper-scaled systems and tradeoffs between consistency and availability in distributed storage.  
+
+
+## Part 1: E-commerce Product System Storage Design  
+Product detail pages (PDPs) are the heart of e-commerce UX, so their storage must balance **high concurrency** (users browse PDPs far more than other pages) and **large data volume** (SKUs in the hundreds of millions, plus media-heavy content). Let’s split storage by data type:  
+
+
+### 1. Core Product Info: MySQL + Redis Cache  
+Product basics (title, price, color) are stable and structured. Store them in a relational database like MySQL. To handle read traffic, add a Redis/Memcached cache using the **Cache Aside** pattern:  
+- **Read**: Check cache first; on cache miss, query DB and populate cache.  
+- **Write**: Update DB, then invalidate cache (prevents stale data).  
+
+*Pro Tip*: Always preserve historical product versions (e.g., for orders tied to a specific PDP state). Use a history table in MySQL or a KV store for snapshots.  
+
+```mermaid
+flowchart LR
+    A[Read Request] --> B{Cache Hit?}
+    B -->|Yes| C[Return Cache Data]
+    B -->|No| D[Query MySQL]
+    D --> E[Populate Cache]
+    D --> F[Return Data]
+    G[Write Request] --> H[Update MySQL]
+    H --> I[Invalidate Cache]
+```  
+
+
+### 2. Dynamic Product Attributes: MongoDB  
+Product specs (e.g., laptop RAM, phone screen size) vary wildly by category. Relational tables would require endless schema changes. Instead, use **MongoDB** (a document-oriented NoSQL DB):  
+- **Flexible schemas**: Store diverse product specs in BSON documents (no fixed columns).  
+- **Fast queries**: Index fields like `category` or `brand` for filtered lookups.  
+
+While MongoDB lacks SQL’s complex joins/transactions, it’s ideal for unstructured/evolving data—perfect for product parameters.  
+
+
+### 3. Media Storage: Object Storage (S3, MinIO)  
+Images/videos bloat databases. Instead:  
+- Store media in **object storage** (Amazon S3, Google Cloud Storage, or self-hosted MinIO).  
+- Save only object keys/URLs in your product system.  
+- Leverage built-in CDN for low-latency delivery. Many providers auto-optimize media (resizing, transcoding).  
+
+
+### 4. Static Product Descriptions: CDN + HTML  
+Most PDP content (text, images, videos) rarely changes. **Staticize** PDPs into HTML files:  
+- Pre-generate HTML and serve via CDN (faster than dynamic generation).  
+- Fetch dynamic data (prices, promotions) via AJAX from Redis/API.  
+
+This offloads traffic to CDNs, reducing load on your backend.  
+
+```mermaid
+flowchart TB
+    User[User Requests PDP] --> CDN[CDN Serves Static HTML]
+    CDN --> AJAX[AJAX Fetches Dynamic Data&lt;br /&gt;(Prices, Promotions) from Redis]
+    CDN --> Media[Media Served from Object Storage CDN]
+```  
+
+
+## Part 2: Caching at Scale: Full-Cache & Binlog Sync  
+For hyper-scaled systems (e.g., top-tier e-commerce during Black Friday), even rare cache misses can overwhelm databases. Here’s how to eliminate cache penetration:  
+
+
+### Cache Everything in Redis  
+Store full datasets in Redis so reads *never* hit the database. Now, the challenge is **keeping Redis in sync with the database**.  
+
+
+#### Option 1: MQ-Driven Cache Updates  
+For services with existing event streams (e.g., order updates), use a message queue (Kafka, RabbitMQ):  
+- Publish data changes to a topic.  
+- A dedicated service consumes messages and updates Redis.  
+
+This is non-intrusive but requires reliable messaging (no lost events!).  
+
+
+#### Option 2: Binlog-Driven Sync with Canal  
+If no MQ exists, mimic MySQL replication with **Canal** (an open-source tool):  
+1. Canal pretends to be a MySQL replica, streaming Binlogs (row-level changes).  
+2. Parse Binlogs to detect inserts/updates/deletes.  
+3. Update Redis with the new data.  
+
+
+##### Demo: Canal + Redis for Account Balances  
+1. **Enable MySQL Binlog** (ROW format):  
+   ```ini
+   [mysqld]
+   log-bin=mysql-bin
+   binlog-format=ROW
+   server_id=1
+   ```  
+
+2. **Configure Canal** to connect to MySQL, then start the service.  
+
+3. **Sync Logic** (Java example):  
+   ```java
+   // Simplified Canal -> Redis sync logic
+   while (true) {
+       Message message = connector.getWithoutAck(batchSize);
+       long batchId = message.getId();
+       try {
+           if (batchId != -1 && !message.getEntries().isEmpty()) {
+               processEntries(message.getEntries(), jedis); // Update Redis
+           }
+           connector.ack(batchId); // Acknowledge processing
+       } catch (Throwable t) {
+           connector.rollback(batchId); // Retry on failure
+       }
+   }
+
+   // Process database changes
+   void processEntries(List&lt;CanalEntry.Entry&gt; entries, Jedis jedis) {
+       for (CanalEntry.Entry entry : entries) {
+           CanalEntry.RowChange rowChange = parseRowChange(entry);
+           for (CanalEntry.RowData rowData : rowChange.getRowDatasList()) {
+               if (rowChange.getEventType() == DELETE) {
+                   jedis.del(buildKey(rowData.getBeforeColumnsList()));
+               } else { // INSERT or UPDATE
+                   jedis.set(buildKey(rowData.getAfterColumnsList()), buildValue(rowData.getAfterColumnsList()));
+               }
+           }
+       }
+   }
+   ```  
+
+This approach eliminates cache penetration and reduces latency (no MQ hop).  
+
+
+## Part 3: Consistency vs. Availability in Distributed Storage  
+Redundancy (multiple replicas) is key for high availability, but it introduces consistency challenges. Let’s balance these tradeoffs:  
+
+
+### The Cost of Redundancy  
+Adding replicas (e.g., caching in Redis *and* memory, or storing data in both ZooKeeper *and* MySQL) creates consistency debt. Avoid unnecessary replicas—only add them if the benefit (performance, availability) outweighs the cost (complexity, latency).  
+
+
+### CAP Theorem & BASE Strategy  
+In distributed systems, you can’t have perfect **Consistency**, **Availability**, and **Partition tolerance** simultaneously. For most e-commerce systems, prioritize availability with the **BASE** principle:  
+- **Basically Available**: Degrade gracefully during failures (e.g., slower responses, partial features).  
+- **Soft State**: Allow temporary inconsistencies between replicas.  
+- **Eventually Consistent**: Reconcile inconsistencies after failures (e.g., sync replicas post-network partition).  
+
+
+### Guardrails for Eventually Consistent Systems  
+1. **Prevent Split-Brain**: Ensure only one “source of truth” (e.g., MySQL master) accepts writes during failures. Use quorum-based protocols (Paxos, Raft) for critical systems.  
+2. **Monotonic Reads**: Ensure clients don’t see older data than their last read. Two methods:  
+   - **Sticky Sessions**: Route a client’s requests to the same replica.  
+   - **Version Vectors**: Track data versions and reject stale reads.  
+
+```mermaid
+flowchart LR
+    Client -->|Session ID| LB[Load Balancer]
+    LB --> ReplicaA[Replica A (Sticky Session)]
+    ReplicaA -->|Update Version| Client
+    Client -->|Next Request| ReplicaA[Same Replica]
+    Client -->|New Session| ReplicaB[Replica B]
+    ReplicaB -->|Check Version| Client[Reject Stale Data]
+```  
+
+
+## Conclusion  
+Building scalable storage requires layer-by-layer optimization:  
+- **Product Systems**: Split data into relational (MySQL), document (MongoDB), object storage, and static assets.  
+- **Caching**: Use full-cache strategies with Binlog/MQ sync to eliminate database load.  
+- **Distributed Systems**: Embrace eventual consistency with BASE, while preventing split-brain and ensuring monotonic reads.  
+
+By balancing these tradeoffs, you can build systems that handle Black Friday-level traffic while staying resilient to failures.

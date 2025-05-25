@@ -1,0 +1,167 @@
+---
+title: "Mathematics for Programmers: Recursion, Decision Trees, and Practical Learning"
+date: "2024-09-05"
+tags: ["math", "recursion", "decision-trees", "learning-strategies"]
+series: "Mathematics for Programmers"
+categories: "algorithm"
+summary: "Discover how mathematical principles drive recursion, power decision tree algorithms, and shape effective learning strategies for programmers. Explore practical examples in combinatorial problem-solving, machine learning, and skill development."
+images:
+  [
+    "/static/images/banners/74.jpeg",
+  ]
+authors: ["default"]
+---
+
+# Mathematics for Programmers: Recursion, Decision Trees, and Practical Learning  
+
+Mathematics is the invisible backbone of software development, powering algorithms, machine learning models, and even how we learn new skills. In this guide, we’ll connect three critical areas—**recursion**, **decision trees**, and **mathematical learning strategies**—to show how mathematical thinking elevates your programming practice.  
+
+
+## 1. Recursion: Solving Combinatorial Problems with Mathematical Induction  
+
+Recursion is more than a coding technique—it’s a problem - solving philosophy rooted in *mathematical induction*. Let’s explore how recursion simplifies solving complex combinatorial problems, like finding all ways to make change for a target amount.  
+
+
+### The Problem: Making Change with US Dollars  
+Imagine you need to find all combinations of $1, $2, $5, and $10 bills that sum to a target amount (for example, $10). Instead of brute - forcing every possibility, recursion allows us to break this into smaller, manageable subproblems.  
+
+
+### Recursive Thinking: “Solve a Little, Defer the Rest”  
+Recursion works through the following steps:  
+1. **Solving a small part** of the problem (such as choosing one bill).  
+2. **Deferring the remaining work** to a nested function call (solving for the remaining amount).  
+
+This is similar to *mathematical induction*:  
+- *Base case*: When the remaining amount is $0, we have found a valid combination.  
+- *Inductive step*: If we can solve the problem for `remaining - bill`, we can solve it for `remaining` by trying each bill.  
+
+
+### Code Implementation: Recursive Combination Finder  
+Here’s how to implement this in Java. The code uses recursion to explore all bill combinations, with comments translated for clarity:  
+
+```java
+import java.util.ArrayList;
+
+public class ChangeMaker {
+    // US dollar denominations: $1, $2, $5, $10
+    public static long[] denominations = {1, 2, 5, 10};  
+
+    /**
+     * Use recursive calls to find all valid combinations of denominations that sum to totalReward.
+     * @param totalReward - The target amount to reach.
+     * @param result - List to store the current combination of denominations.
+     */
+    public static void findCombinations(long totalReward, ArrayList&lt;Long&gt; result) {
+        // Base case: Valid combination found (remaining amount is $0)
+        if (totalReward == 0) {
+            System.out.println(result);
+            return;
+        }
+        // Reject invalid paths (remaining amount is negative)
+        else if (totalReward &lt; 0) {
+            return;
+        }
+        // Recursive case: Try each denomination
+        else {
+            for (int i = 0; i < denominations.length; i++) {
+                ArrayList&lt;Long&gt; newResult = new ArrayList<&gt;(result); // Clone current combination
+                newResult.add(denominations[i]); // Choose this denomination
+                // Defer to recursion for the remaining amount
+                findCombinations(totalReward - denominations[i], newResult);
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        long target = 10; // Find all ways to make $10
+        findCombinations(target, new ArrayList<>());
+    }
+}
+```  
+
+
+### How Recursion Simplifies Complexity  
+Recursion automatically manages *state* (for example, which bills have been chosen) through nested function calls, avoiding manual tracking of hundreds of intermediate variables. For $10, this code finds 129 valid combinations—trying to do that with loops alone would be much more difficult!  
+
+
+## 2. Decision Trees: Information Theory in Machine Learning  
+
+Decision trees are a cornerstone of machine learning, and they rely on *information theory* (entropy, information gain) to make decisions. Let’s demystify how they work.  
+
+
+### The Core Idea: Maximize Information Gain  
+Imagine classifying users into groups (such as “premium” vs. “basic”). A decision tree asks questions (like “Does the user have a subscription?”) that *maximize information gain*—reducing uncertainty (entropy) about the classification.  
+
+
+### Key Concepts: Entropy and Information Gain  
+- **Entropy** measures “impurity” in a dataset (for instance, a group with equal numbers of premium and basic users has high entropy).  
+- **Information Gain** measures how much entropy decreases when we split data using a feature (for example, splitting by “subscription status” might reduce entropy significantly).  
+
+
+### Decision Tree Algorithms: ID3, C4.5, and CART  
+Different algorithms optimize how trees are built:  
+
+| Algorithm | Splitting Criterion       | Tree Structure       | Use Case                     |  
+|-----------|---------------------------|----------------------|------------------------------|  
+| ID3       | Information Gain          | Multi - way splits     | Simple classification        |  
+| C4.5      | Information Gain Ratio    | Multi - way splits     | Reduces overfitting          |  
+| CART      | Gini Impurity (for classification) | Binary splits | Robust for large datasets    |  
+
+
+### Building a Decision Tree: Step - by - Step  
+1. **Calculate Entropy** for the entire dataset.  
+2. **Compute Information Gain** for each feature.  
+3. **Split** the dataset using the feature with the highest gain.  
+4. **Recurse** on each subset until all groups are “pure” (low entropy) or no features remain.  
+
+Visualize this process with Mermaid:  
+
+```mermaid
+flowchart TB
+    A[Calculate Entropy for All Data] --> B[Select Feature with Max Gain]
+    B --> C[Split Data into Subsets]
+    C --> D{All Subsets Pure?}
+    D -->|Yes| E[Stop]
+    D -->|No| A
+```  
+
+
+### Why This Matters  
+Decision trees are intuitive (like a flowchart) and efficient, but they risk *overfitting* (learning training data too well). Algorithms like C4.5 (with gain ratio) and CART (with Gini impurity) address this, making trees robust for real - world data.  
+
+
+## 3. Learning Mathematics as a Programmer  
+
+Math isn’t just for algorithms—it’s a skill to be cultivated. Here’s how top engineers approach learning math for programming.  
+
+
+### 1. Learn Math Like a New Technology (Liu Chao’s Approach)  
+Treat math like any tech stack:  
+- **Phase 1: Use It** → Apply formulas/concepts in code (for example, use entropy in a decision tree).  
+- **Phase 2: Understand It** → Dive into why formulas work (for example, derive information gain).  
+- **Phase 3: Master It** → Explore edge cases and optimizations (for example, preventing overfitting in trees).  
+
+
+### 2. Breadth Before Depth (Xu Wenhao’s Strategy)  
+Start with **work - related math** (such as linear algebra for ML, calculus for graphics) to stay motivated. Build a “map” of concepts before deepening your knowledge:  
+- Use online courses (Coursera, edX) for structured learning.  
+- **Code what you learn** → Implement a Gini impurity calculator or a recursive combinator to solidify understanding.  
+
+
+### 3. Make It Fun  
+Math becomes engaging when tied to problems you care about. For example:  
+- Use linear algebra to build a 2D game engine.  
+- Apply game theory to optimize ad bidding systems.  
+
+
+## Conclusion  
+
+Mathematics is the thread connecting recursion, decision trees, and your growth as a programmer. By:  
+- Using recursion to break down combinatorial problems,  
+- Leveraging information theory to build intelligent decision trees,  
+- Adopting practical learning strategies to master math,  
+
+you’ll turn abstract concepts into powerful tools. Remember: math isn’t a hurdle—it’s the ladder to solving harder, more interesting problems.  
+
+
+*Ready to apply these ideas? Try implementing a decision tree from scratch, or use recursion to solve a custom combinatorial problem. Share your projects and insights with the community!*

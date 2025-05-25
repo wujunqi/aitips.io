@@ -1,0 +1,220 @@
+---
+title: "Scaling High-Concurrency Systems: Architecture, Analytics, and Transaction Consistency"
+date: "2024-09-30"
+tags: ["System Design", "ClickHouse", "Distributed Transactions", "Microservices"]
+series: "Practical Course on High Concurrent Systems"
+categories: "backend"
+summary: "This guide explores key techniques for building scalable high-concurrency systems: decomposing monolithic architectures, using ClickHouse for efficient analytics, and implementing distributed transactions to ensure data consistency across microservices."
+images:
+  [
+    "/static/images/banners/91.jpeg",
+  ]
+authors: ["default"]
+---
+
+High-concurrency systems—like e-commerce platforms, real-time analytics pipelines, or microservice backends—face unique challenges: handling massive traffic, ensuring data consistency, and processing large volumes of data efficiently. In this guide, we’ll break down three critical pillars of scaling such systems: **system decomposition** to manage complexity, **ClickHouse** for high-performance analytics, and **distributed transactions** to maintain data integrity across services.  
+
+
+### Part 1: System Decomposition for Scalable E-Commerce Systems  
+E-commerce platforms often start as monolithic systems, but as traffic and feature complexity grow, monoliths become bottlenecks. Let’s walk through a real-world example of decomposing an order management system.  
+
+
+#### The Problem: A Bloated Order System  
+Consider a supplier’s order platform for an e-commerce marketplace. The system managed production scheduling, order fulfillment, and post-sales processes—all tied to a single "order" entity. Over time, the order table grew to 100 million+ records, slowing down critical workflows like scheduling and fulfillment. The root cause? The order entity was overloaded with responsibilities: scheduling coordination, order lifecycle management, and post-sales tracking.  
+
+
+#### Process Analysis & Domain Decomposition  
+To fix this, we analyzed workflows and stakeholder roles (suppliers, manufacturers, logistics). We identified three key phases:  
+1. **Scheduling Coordination**: Suppliers and manufacturers agree on production timelines.  
+2. **Fulfillment & Logistics**: Manufacturers produce, ship, and update order statuses.  
+3. **Post-Sales Support**: Handling returns/exchanges.  
+
+These phases had distinct data flows and dependencies. We split the monolith into two domain-driven subsystems:  
+- **Scheduling Orchestrator**: Manages production timelines, supplier negotiations, and pre-order commitments.  
+- **Order Fulfillment System**: Handles order creation, payment, shipment tracking, and post-sales.  
+
+```mermaid
+flowchart LR
+    A[Upstream: Submit Production Plan] --> B[Supplier: Coordinate with Factories]
+    B --> C[Pre-Reserve Schedules]
+    C --> D[Sign Contracts & Pay Deposits]
+    D --> E[Order Fulfillment: Create Orders]
+    E --> F[Factory: Produce & Ship]
+    F --> G[Logistics: Track Shipments]
+    G --> H[Post-Sales: Returns/Exchanges]
+```  
+
+
+#### Table-Level Decomposition  
+Database tables often mirror monolithic design flaws. The original `orders` table handled scheduling, fulfillment, and post-sales data. We split it by **single responsibility principle**:  
+- `scheduling_plans`: Tracks negotiation timelines and factory commitments.  
+- `order_fulfillment`: Manages order lifecycle (creation → payment → shipment).  
+- `post_sales`: Handles returns, exchanges, and warranties.  
+
+Decomposition rules:  
+1. Each table handles one core responsibility (e.g., `order_fulfillment` manages order creation → shipment → completion).  
+2. Group workflows into phases (scheduling → fulfillment → post-sales) to minimize cross-table dependencies.  
+3. Avoid frequent joins between tables—if two tables are always joined, they likely belong together.  
+
+
+#### Service Abstraction Strategies  
+As systems scale, low-level services must be abstracted to reduce churn. Here are three patterns:  
+
+1. **Reactive Abstraction**  
+Extract shared logic into services *only when* multiple teams need it (e.g., a shared tax-calculation service used by both orders and subscriptions). This works for early-stage systems but requires refactoring as complexity grows.  
+
+2. **Dynamic Auxiliary Tables**  
+For large teams, store business-specific data in auxiliary tables (e.g., `order_custom` for custom product configurations) while keeping core order logic in a shared table. This balances flexibility and reuse but increases query complexity.  
+
+3. **Enforced Standard Interfaces**  
+Central services (like order management) expose only standard APIs (e.g., `create_order()`, `mark_shipped()`), while business-specific logic lives in upstream services. This minimizes churn in core systems but requires strict governance.  
+
+
+### Part 2: ClickHouse for High-Volume Analytics  
+For systems processing billions of events (e.g., user behavior tracking, e-commerce analytics), Elasticsearch is powerful but expensive. **ClickHouse**, a columnar OLAP database, offers a cost-effective alternative for write-heavy, read-optimized workloads.  
+
+
+#### Batch Ingest Optimization  
+ClickHouse’s `MergeTree` engine optimizes writes with batch processing:  
+- Client libraries buffer data until reaching a `block_size`, then batch-insert to reduce I/O.  
+- `MergeTree` uses *batch write-merge*: data is written to disk in batches, then periodically merged.  
+
+Two storage modes adapt to data volume:  
+- **Compact Parts**: Small datasets (≤ `min_bytes_for_wide_part`) are stored in a single file for fast merges (ideal for small business datasets).  
+- **Wide Parts**: Large datasets are split into column-specific files, enabling parallel querying of specific columns (ideal for analytics on hundreds of columns).  
+
+
+#### Query Efficiency: Indexes & Real-Time Aggregation  
+ClickHouse uses **sparse primary keys** and **data skipping indexes** to speed up queries:  
+- **Sparse Primary Keys**: Data is sorted by primary key, so queries on primary key columns (e.g., `user_id`, `timestamp`) quickly narrow down data ranges.  
+- **Data Skipping Indexes** (e.g., min/max, bloom filters): Skip irrelevant data blocks during scans.  
+
+For real-time metrics (e.g., daily sales), use `Materialized Views` to pre-aggregate data:  
+
+```sql
+-- Source table: raw sales events
+CREATE TABLE sales_events (
+    product_id UInt32,
+    region String,
+    revenue Decimal(10,2),
+    event_time DateTime
+) ENGINE = MergeTree()
+ORDER BY (product_id, event_time);
+
+-- Materialized view for daily totals
+CREATE MATERIALIZED VIEW daily_sales
+ENGINE = AggregatingMergeTree()
+ORDER BY (product_id, toDate(event_time))
+AS
+SELECT 
+    product_id, 
+    toDate(event_time) AS day, 
+    sumState(revenue) AS total_revenue
+FROM sales_events
+GROUP BY product_id, day;
+
+-- Query the view (automatically aggregates pre-computed data)
+SELECT product_id, day, sumMerge(total_revenue) 
+FROM daily_sales 
+GROUP BY product_id, day;
+```  
+
+
+#### Distributed Tables & Scaling  
+ClickHouse’s distributed tables require manual sharding (unlike Elasticsearch’s auto-sharding). To scale:  
+1. Create shard-specific local tables on multiple nodes.  
+2. Create a distributed table that routes queries to shards.  
+3. Use ZooKeeper for coordination (newer versions support multi-ZK clusters for high availability).  
+
+
+### Part 3: Distributed Transactions for Data Consistency  
+In microservices, ensuring consistency across services (e.g., deducting inventory, creating an order, and charging a wallet) requires distributed transactions. Let’s explore protocols like XA (2PC) and TCC.  
+
+
+#### XA Protocol & 2PC: Atomicity Across Databases  
+The XA protocol (eXtended Architecture) enables 2-Phase Commit (2PC) across multiple databases. Key roles:  
+- **Transaction Manager (TM)**: Coordinates the global transaction.  
+- **Resource Managers (RMs)**: Databases (e.g., MySQL) participating in the transaction.  
+
+**2PC Phases**:  
+1. **Prepare Phase**: TM tells all RMs to prepare their transactions (lock resources, but don’t commit).  
+2. **Commit Phase**: If all RMs confirm readiness, TM commands them to commit; if any fail, TM commands a rollback.  
+
+
+#### MySQL XA Example (Go Code)  
+Here’s how to implement a checkout flow (deduct inventory, create order, charge wallet) with XA:  
+
+```go
+package main
+
+import (
+    "database/sql"
+    "fmt"
+    _ "github.com/go-sql-driver/mysql"
+    "strconv"
+    "time"
+)
+
+func main() {
+    // Connect to three databases: inventory, orders, wallet
+    inventoryDB, _ := sql.Open("mysql", "user:pass@tcp(inventory-db:3306)/inventory")
+    orderDB, _ := sql.Open("mysql", "user:pass@tcp(order-db:3307)/orders")
+    walletDB, _ := sql.Open("mysql", "user:pass@tcp(wallet-db:3308)/wallet")
+    defer inventoryDB.Close()
+    defer orderDB.Close()
+    defer walletDB.Close()
+
+    xid := strconv.FormatInt(time.Now().UnixMilli(), 10) // Unique transaction ID
+
+    // Defer rollback for all services if panic occurs
+    defer func() {
+        if r := recover(); r != nil {
+            inventoryDB.Exec("XA ROLLBACK ?", xid)
+            orderDB.Exec("XA ROLLBACK ?", xid)
+            walletDB.Exec("XA ROLLBACK ?", xid)
+        }
+    }()
+
+    // Phase 1: Prepare all services
+    // Inventory service
+    inventoryDB.Exec("XA START ?", xid)
+    inventoryDB.Exec("UPDATE product_stock SET quantity = quantity - 1 WHERE id = 123") // Deduct inventory (row locking omitted)
+    inventoryDB.Exec("XA END ?", xid)
+    inventoryDB.Exec("XA PREPARE ?", xid)
+
+    // Order service
+    orderDB.Exec("XA START ?", xid)
+    orderDB.Exec("INSERT INTO orders (product_id, user_id, status) VALUES (123, 456, 'pending')") // Create order
+    orderDB.Exec("XA END ?", xid)
+    orderDB.Exec("XA PREPARE ?", xid)
+
+    // Wallet service
+    walletDB.Exec("XA START ?", xid)
+    walletDB.Exec("UPDATE user_wallet SET balance = balance - 99.99 WHERE user_id = 456") // Charge wallet (row locking omitted)
+    walletDB.Exec("XA END ?", xid)
+    walletDB.Exec("XA PREPARE ?", xid)
+
+    // Phase 2: Commit all services
+    inventoryDB.Exec("XA COMMIT ?", xid)
+    orderDB.Exec("XA COMMIT ?", xid)
+    walletDB.Exec("XA COMMIT ?", xid)
+}
+```  
+
+
+#### TCC: Try-Confirm-Cancel for Performance  
+2PC’s tight locking leads to low concurrency. **TCC (Try-Confirm-Cancel)** improves this by splitting operations into three phases:  
+- **Try**: Reserve resources (e.g., freeze wallet funds, hold inventory).  
+- **Confirm**: Execute the transaction using reserved resources (no locks needed).  
+- **Cancel**: Release reserved resources if any step fails.  
+
+TCC is ideal for short-lived transactions (e.g., ride-hailing bookings) but requires idempotent code (operations can repeat safely).  
+
+
+### Final Thoughts  
+Building high-concurrency systems requires balancing scalability, performance, and consistency:  
+- **System Decomposition** reduces monolithic bottlenecks by aligning architecture with business domains.  
+- **ClickHouse** delivers cost-effective analytics for write-heavy, read-optimized workloads.  
+- **Distributed Transactions** (via XA, TCC, or tools like Seata/DTM) ensure data integrity across microservices.  
+
+Choose tools and patterns based on your team’s expertise, infrastructure costs, and business requirements. Start with small experiments—e.g., decomposing a single service or testing ClickHouse for a reporting pipeline—then scale iteratively.

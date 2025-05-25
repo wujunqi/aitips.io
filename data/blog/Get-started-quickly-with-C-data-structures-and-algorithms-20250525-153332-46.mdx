@@ -1,0 +1,390 @@
+---
+title: "Mastering Key Data Structures: Graph Traversal, Doubly Linked Lists, and Skip Lists"
+date: "2025-05-25"
+tags: ["Graphs", "Linked Lists", "Skip Lists", "Algorithms"]
+series: "Data Structures & Algorithms in C++"
+categories: "algorithm"
+summary: "Dive into three critical data structures—graph traversal (DFS/BFS), doubly linked lists, and skip lists. Learn their implementations, time/space complexity, and real-world use cases in systems like Redis and MySQL."
+images: ["/static/images/banners/31.jpeg"]
+authors: ["default"]
+---
+
+Data structures are the backbone of efficient software systems. In this guide, we’ll explore three essential structures—**graph traversal algorithms** (DFS/BFS), **doubly linked lists**, and **skip lists**—uncovering their inner workings, use cases, and performance tradeoffs.  
+
+
+## 1. Graph Traversal: DFS and BFS with Adjacency Lists  
+Graphs model relationships between entities (e.g., social networks, road networks). Traversing a graph means visiting every vertex exactly once. Two fundamental algorithms for this are **Depth-First Search (DFS)** and **Breadth-First Search (BFS)**.  
+
+
+### How Graph Traversal Works  
+Graphs may contain cycles, so we use a `visited` array to avoid reprocessing vertices. We’ll use **adjacency lists** (a common graph storage format) for implementation.  
+
+
+### Depth-First Search (DFS)  
+DFS explores as deeply as possible along each branch before backtracking—like navigating a maze by following one path to its end.  
+
+#### Key Concepts:  
+- **Recursive exploration**: Traverse a vertex, then recursively visit its unvisited neighbors.  
+- **Depth-first spanning tree**: The traversal path forms a tree (if the graph is connected). For disconnected graphs, we get a *spanning forest*.  
+
+#### Implementation (C++):  
+```cpp
+template &lt;typename T&gt;
+class Graph {
+    // ... (vertex/edge storage, helper methods like GetVertexIdx, GetFirstNeighbor) ...
+
+    void DepthFirstSearch(const T& startVertex) {
+        bool visited[MaxVertices_size] = {false}; // Track visited vertices
+        int startIdx = GetVertexIdx(startVertex);
+        DFSHelper(startIdx, visited);
+
+        // Handle disconnected components
+        for (int i = 0; i &lt; m_numVertices; ++i) {
+            if (!visited[i]) {
+                DFSHelper(i, visited);
+            }
+        }
+    }
+
+private:
+    void DFSHelper(int idx, bool visited[]) {
+        cout << m_VertexArray[idx].data << " --&gt; ";
+        visited[idx] = true;
+
+        int neighbor = GetFirstNeighbor(idx);
+        while (neighbor != -1) {
+            if (!visited[neighbor]) {
+                DFSHelper(neighbor, visited); // Recurse into unvisited neighbor
+            }
+            neighbor = GetNextNeighbor(idx, neighbor); // Move to next neighbor
+        }
+    }
+};
+```  
+
+#### DFS Flow (Mermaid):  
+```mermaid
+flowchart LR
+    A[Start at Vertex] --> B[Mark as Visited]
+    B --> C[Visit First Neighbor]
+    C --> D{Visited?}
+    D -- No --> C
+    D -- Yes --> E[Next Neighbor]
+    E --> D
+    E -- No More Neighbors --> F[Backtrack]
+```  
+
+
+### Breadth-First Search (BFS)  
+BFS explores all vertices at the current depth before moving to vertices at the next depth—like level-order traversal in trees. It uses a **queue** to manage traversal order.  
+
+#### Key Concepts:  
+- **Level-wise exploration**: Visit a vertex, enqueue all its unvisited neighbors, then process the queue sequentially.  
+- **Breadth-first spanning tree**: The traversal path forms a tree (or forest for disconnected graphs).  
+
+#### Implementation (C++):  
+```cpp
+template &lt;typename T&gt;
+void Graph&lt;T&gt;::BreadthFirstSearch(const T& startVertex) {
+    bool visited[MaxVertices_size] = {false};
+    int startIdx = GetVertexIdx(startVertex);
+
+    cout << m_VertexArray[startIdx].data &lt;< " --&gt; ";
+    visited[startIdx] = true;
+
+    LinkQueue<int> q; // Assume LinkQueue is a custom queue implementation
+    q.EnQueue(startIdx);
+
+    while (!q.IsEmpty()) {
+        int currentIdx = q.DeQueue();
+        int neighbor = GetFirstNeighbor(currentIdx);
+
+        while (neighbor != -1) {
+            if (!visited[neighbor]) {
+                cout << m_VertexArray[neighbor].data << " --> ";
+                visited[neighbor] = true;
+                q.EnQueue(neighbor);
+            }
+            neighbor = GetNextNeighbor(currentIdx, neighbor);
+        }
+    }
+}
+```  
+
+#### BFS Flow (Mermaid):  
+```mermaid
+flowchart LR
+    A[Enqueue Start Vertex] --> B[Dequeue & Visit]
+    B --> C[Enqueue All Unvisited Neighbors]
+    C --> D{Queue Empty?}
+    D -- No --> B
+    D -- Yes --> E[End]
+```  
+
+
+### Complexity Analysis  
+- **Time Complexity**:  
+  - Adjacency list: \( O(|V| + |E|) \) (visit all vertices and edges).  
+  - Adjacency matrix: \( O(|V|^2) \) (check all pairs for neighbors).  
+- **Space Complexity**: \( O(|V|) \) (for the `visited` array and recursion stack/queue).  
+
+
+## 2. Doubly Linked Lists: Solving Singly Linked List Limitations  
+Singly linked lists let you traverse *forward* in \( O(1) \), but finding a predecessor node takes \( O(n) \). **Doubly linked lists** add a `prior` pointer to each node, enabling *bidirectional* traversal.  
+
+
+### Structure & Motivation  
+A doubly linked list node has:  
+- `data`: Stored value.  
+- `prior`: Pointer to the previous node.  
+- `next`: Pointer to the next node.  
+
+This lets us find a node’s predecessor in \( O(1) \), improving efficiency for insertions/deletions near a known node.  
+
+
+### Core Operations  
+
+#### 1. Insertion  
+To insert a node between `A` and `B`:  
+1. Link the new node’s `next` to `B` and `prior` to `A`.  
+2. Update `A`’s `next` to the new node and `B`’s `prior` to the new node.  
+
+#### 2. Deletion  
+To delete a node `X` between `A` and `B`:  
+1. Update `A`’s `next` to `B`.  
+2. Update `B`’s `prior` to `A`.  
+3. Free `X`’s memory.  
+
+
+### Implementation (C++):  
+```cpp
+template &lt;typename T&gt;
+struct DblNode {
+    T data;
+    DblNode&lt;T&gt;* prior;
+    DblNode&lt;T&gt;* next;
+};
+
+template &lt;typename T&gt;
+class DblLinkList {
+public:
+    DblLinkList() : m_head(new DblNode&lt;T&gt;), m_length(0) {
+        m_head->prior = nullptr;
+        m_head->next = nullptr;
+    }
+
+    bool ListInsert(int pos, const T& value) {
+        if (pos &lt; 1 || pos &gt; m_length + 1) return false;
+
+        DblNode&lt;T&gt;* curr = m_head;
+        for (int i = 1; i &lt; pos; ++i) {
+            curr = curr-&gt;next; // Move to (pos-1)-th node
+        }
+
+        DblNode&lt;T&gt;* newNode = new DblNode&lt;T&gt;;
+        newNode->data = value;
+
+        // Update pointers (matches diagram steps)
+        newNode->next = curr->next;   // 1. New node links to next
+        newNode->prior = curr;        // 2. New node links to current
+        if (curr->next != nullptr) {
+            curr->next->prior = newNode; // 3. Next node links back to new node
+        }
+        curr->next = newNode;         // 4. Current node links to new node
+
+        m_length++;
+        return true;
+    }
+
+    bool ListDelete(int pos) {
+        if (pos &lt; 1 || pos &gt; m_length) return false;
+
+        DblNode&lt;T&gt;* curr = m_head;
+        for (int i = 1; i &lt; pos; ++i) {
+            curr = curr-&gt;next; // Move to (pos-1)-th node
+        }
+
+        DblNode&lt;T&gt;* delNode = curr->next; // Node to delete
+        curr->next = delNode->next;       // Skip delNode
+        if (delNode->next != nullptr) {
+            delNode->next->prior = curr;  // Update prior of next node
+        }
+
+        delete delNode;
+        m_length--;
+        return true;
+    }
+
+private:
+    DblNode&lt;T&gt;* m_head; // Head node (sentinel for easier operations)
+    int m_length;       // Current number of nodes
+};
+```  
+
+
+### Doubly Linked List Structure (Mermaid):  
+```mermaid
+flowchart LR
+    A[Head (prior=null)] --> B[Node 1: prior=A, data=10, next=C]
+    C[Node 2: prior=B, data=20, next=D]
+    D[Node 3: prior=C, data=30, next=null]
+```  
+
+
+### Why Use Doubly Linked Lists?  
+- **Efficiency**: Find predecessors in \( O(1) \) (vs. \( O(n) \) in singly linked lists).  
+- **Flexibility**: Enables reverse traversal (e.g., browser “back” functionality).  
+- **STL Integration**: C++’s `std::list` is a doubly linked list, so understanding this structure demystifies standard library behavior.  
+
+
+## 3. Skip Lists: Linked Lists with Superpowers  
+Skip lists optimize linked list search from \( O(n) \) to \( O(\log n) \) using **multiple layers of indexes**—like adding express lanes to a highway. They’re used in Redis for sorted sets and LevelDB for efficient lookups.  
+
+
+### How Skip Lists Work  
+A skip list has:  
+- A *base layer* (original sorted linked list).  
+- *Higher layers* (sparse indexes of the base layer, with each layer skipping more nodes).  
+
+Search starts at the topmost index, moving right until a larger value is found, then descends to the next layer. This “skipping” reduces the number of nodes checked.  
+
+
+### Core Operations  
+
+#### 1. Insertion  
+- Insert the node into the base layer (maintaining sorted order).  
+- **Probabilistically promote** the node to higher layers (50% chance per layer) to keep indexes balanced.  
+
+#### 2. Deletion  
+- Remove the node from all layers (base and indexes) it appears in.  
+
+
+### Implementation (C++):  
+```cpp
+#include &lt;vector&gt;
+#include "MersenneTwister.h" // For random number generation
+
+template &lt;typename T&gt;
+struct Node {
+    T data;
+    Node* right; // Right neighbor in the same layer
+    Node* down;  // Lower layer neighbor
+};
+
+const int MAX_LEVEL = 100;
+MTRand g_rng; // Random number generator
+
+template &lt;typename T&gt;
+class SkipList {
+public:
+    SkipList() : m_head(new Node&lt;T&gt;), pathList(MAX_LEVEL) {
+        m_head->data = -1; // Sentinel value
+        m_head->right = nullptr;
+        m_head->down = nullptr;
+    }
+
+    void Insert(const T& value) {
+        pathList.clear();
+        Node&lt;T&gt;* curr = m_head;
+
+        // Traverse down through layers to find insertion point in the base layer
+        while (curr) {
+            while (curr->right && curr->right->data &lt; value) {
+                curr = curr-&gt;right;
+            }
+            pathList.push_back(curr); // Record path for backtracking
+            curr = curr->down;       // Move down a layer
+        }
+
+        bool promote = true;
+        Node&lt;T&gt;* downNode = nullptr;
+
+        // Backtrack up to add the new node to layers
+        while (promote && !pathList.empty()) {
+            Node&lt;T&gt;* insertPos = pathList.back();
+            pathList.pop_back();
+
+            Node&lt;T&gt;* newNode = new Node&lt;T&gt;;
+            newNode->data = value;
+            newNode->right = insertPos->right;
+            newNode->down = downNode;
+
+            insertPos->right = newNode;
+            downNode = newNode;
+
+            // 50% chance to promote to the next layer
+            promote = (g_rng.randInt() % 2 == 0);
+        }
+
+        // Add a new top layer if needed
+        if (pathList.empty() && (g_rng.randInt() % 2 == 0)) {
+            Node&lt;T&gt;* newTop = new Node&lt;T&gt;;
+            newTop->data = -1;
+            newTop->right = new Node&lt;T&gt;{value, nullptr, downNode};
+            newTop->down = m_head;
+            m_head = newTop;
+        }
+    }
+
+    bool Delete(const T& value) {
+        Node&lt;T&gt;* curr = m_head;
+        bool found = false;
+
+        while (curr) {
+            while (curr->right && curr->right->data &lt; value) {
+                curr = curr-&gt;right;
+            }
+
+            if (curr->right && curr->right->data == value) {
+                Node&lt;T&gt;* delNode = curr->right;
+                curr->right = delNode->right;
+                delete delNode;
+                found = true;
+            }
+
+            curr = curr->down; // Move down to next layer
+        }
+
+        return found;
+    }
+
+private:
+    Node&lt;T&gt;* m_head;          // Points to the topmost layer's head
+    vector&lt;Node&lt;T&gt;*&gt; pathList; // Tracks path during insertion
+};
+```  
+
+
+### Skip List Structure (Mermaid):  
+```mermaid
+flowchart TB
+    subgraph Level 3
+        H3[Head (-1)] --> N3_1[5] --> N3_2[15]
+    end
+    subgraph Level 2
+        H2[Head (-1)] --> N2_1[5] --> N2_2[9] --> N2_3[15]
+    end
+    subgraph Level 1
+        H1[Head (-1)] --> N1_1[1] --> N1_2[5] --> N1_3[6] --> N1_4[9] --> N1_5[15]
+    end
+    subgraph Level 0 (Base List)
+        H0[Head (-1)] --> N0_1[1] --> N0_2[3] --> N0_3[5] --> N0_4[6] --> N0_5[7] --> N0_6[9] --> N0_7[15]
+    end
+    H3 --> H2 --> H1 --> H0
+```  
+
+
+### Skip Lists vs. B+ Trees vs. Red-Black Trees  
+- **MySQL (B+ Trees)**: B+ Trees minimize disk I/O for large datasets (e.g., 3 levels handle 21 million rows). Skip lists would require more levels (and thus more I/O) for the same data.  
+- **Redis (Skip Lists)**: In-memory systems don’t worry about disk I/O. Skip lists are simpler to implement than balanced trees (no rotations/rebalancing) and excel at range queries.  
+
+
+## Summary: Choose the Right Tool for the Job  
+- **Graph Traversal (DFS/BFS)**: Use DFS for backtracking (e.g., maze solving) or BFS for level-wise exploration (e.g., web crawling).  
+- **Doubly Linked Lists**: Opt for bidirectional traversal or frequent insertions/deletions near known nodes (e.g., browser history).  
+- **Skip Lists**: Prioritize simplicity and in-memory performance for sorted data (e.g., Redis sorted sets).  
+
+By mastering these structures, you’ll design more efficient systems and ace technical interviews. Stay tuned for deeper dives into advanced algorithms and their real-world applications!  
+
+  
+*Want to explore the code further? Check out the [GitHub repository](https://example.com/cpp-dsa) for full implementations and tests.*

@@ -1,0 +1,298 @@
+---
+title: "Mastering Go Concurrency: Semaphores, ErrGroup, and Distributed Primitives with Etcd"
+date: "2024-09-25"
+tags: ["Go", "Concurrency", "Semaphore", "ErrGroup", "Etcd", "Distributed Systems"]
+series: "Go Concurrent Programming Practical Course"
+categories: "backend"
+summary: "Learn essential Go concurrency primitives (semaphores, ErrGroup) and distributed coordination tools with Etcd (leader election, distributed locks). Explore real-world patterns, code examples, and third-party library extensions."
+images:
+  [
+    "/static/images/banners/32.jpeg",
+  ]
+authors: ["default"]
+---
+
+## Introduction to Go Concurrency  
+Concurrency lies at the heart of high-performance Go applications, enabling efficient handling of I/O-bound tasks, parallel work distribution, and coordination across distributed systems. While Go’s standard library provides foundational primitives like `goroutines`, `channels`, and `sync.WaitGroup`, advanced scenarios demand deeper tools: **semaphores** for resource pooling, **ErrGroup** for task orchestration, and **distributed primitives** (powered by systems like Etcd) for cross-process coordination.  
+
+In this guide, we’ll bridge theory and practice by breaking down these concepts with real-world examples.  
+
+
+### Section 1: Semaphores — Controlling Concurrent Resource Access  
+Semaphores are a fundamental concurrency primitive for managing access to limited resources. Conceptualized by Edsger Dijkstra in the 1960s, they act as a “traffic controller” for `goroutines`, ensuring only a fixed number access a resource at any given time.  
+
+
+#### What Is a Semaphore?  
+At its core, a semaphore is a counter with two atomic operations:  
+- `Wait()`: Decrements the counter. If the counter is `0`, the `goroutine` blocks until the counter becomes positive.  
+- `Release()`: Increments the counter, unblocking waiting `goroutines`.  
+
+Imagine a library with 10 copies of *“Advanced Go Concurrency”*. When a student borrows a copy, the counter drops by 1; when returned, it rises by 1. If all 10 copies are checked out, new borrowers wait until a copy is returned.  
+
+
+#### Semaphore Operations (P/V)  
+The original Dijkstra operations are often referred to as **P** (wait) and **V** (release). While Go’s standard library doesn’t include a semaphore out-of-the-box, third-party libraries (or custom implementations) replicate this behavior. For example, the `golang.org/x/sync/semaphore` package provides a modern semaphore with `Acquire` (P) and `Release` (V) methods.  
+
+
+### Section 2: ErrGroup — Orchestrating Concurrent Tasks  
+Task orchestration is a common challenge: splitting a parent task into parallel subtasks, propagating errors, and managing cancellation. The `golang.org/x/sync/errgroup` package (an extension of `sync.WaitGroup`) solves this with context integration and robust error handling.  
+
+
+#### Core Features of ErrGroup  
+- **Context Integration**: Cancels all subtasks if one fails (via `WithContext`).  
+- **Error Propagation**: `Wait()` returns the first error from subtasks.  
+- **Goroutine Management**: The `Go()` method spawns subtasks as `goroutines`.  
+
+
+#### Basic Usage  
+Here’s a typical workflow with `errgroup`:  
+1. Create a group with `WithContext` to get a cancellable context.  
+2. Use `Go(func() error)` to launch subtasks.  
+3. Call `Wait()` to block until all tasks complete (or the first error occurs).  
+
+```go
+package main
+
+import (
+    "errors"
+    "fmt"
+    "time"
+    "golang.org/x/sync/errgroup"
+)
+
+func main() {
+    g, ctx := errgroup.WithContext(context.Background())
+
+    // Subtask 1: Succeeds after 5 seconds
+    g.Go(func() error {
+        time.Sleep(5 * time.Second)
+        fmt.Println("Task 1 completed")
+        return nil
+    })
+
+    // Subtask 2: Fails after 10 seconds
+    g.Go(func() error {
+        time.Sleep(10 * time.Second)
+        fmt.Println("Task 2 completed")
+        return errors.New("task 2 failed")
+    })
+
+    // Subtask 3: Succeeds after 15 seconds
+    g.Go(func() error {
+        time.Sleep(15 * time.Second)
+        fmt.Println("Task 3 completed")
+        return nil
+    })
+
+    if err := g.Wait(); err != nil {
+        fmt.Printf("First error encountered: %v\n", err) // Prints "task 2 failed"
+    } else {
+        fmt.Println("All tasks succeeded")
+    }
+}
+```  
+
+
+#### Advanced Patterns with ErrGroup  
+- **Collect All Errors**: Use a shared slice to track all subtask results (since `ErrGroup` only returns the first error).  
+- **Pipeline Patterns**: Chain subtasks in stages (e.g., walk a directory → parallel MD5 hashing).  
+
+```go
+// Example: Collect all errors from subtasks
+func main() {
+    g, _ := errgroup.WithContext(context.Background())
+    results := make([]error, 3)
+
+    g.Go(func() error {
+        time.Sleep(5 * time.Second)
+        results[0] = nil
+        return nil
+    })
+
+    g.Go(func() error {
+        time.Sleep(10 * time.Second)
+        results[1] = errors.New("task 2 failed")
+        return results[1]
+    })
+
+    g.Go(func() error {
+        time.Sleep(15 * time.Second)
+        results[2] = nil
+        return nil
+    })
+
+    if err := g.Wait(); err != nil {
+        fmt.Printf("All errors: %v\n", results)
+    }
+}
+```  
+
+
+#### Third-Party ErrGroup Extensions  
+The official `ErrGroup` has limitations (e.g., unbound goroutines). Community libraries extend its capabilities:  
+- **bilibili/errgroup**: Limits concurrent goroutines, adds panic recovery, and cancellation.  
+- **neilotoole/errgroup**: Controls concurrency with `WithContextN` (sets max goroutines and queue size).  
+- **facebookgo/errgroup**: Extends `sync.WaitGroup` with error aggregation (returns all errors, not just the first).  
+
+
+### Section 3: Distributed Concurrency with Etcd  
+For microservices or multi-process systems, **distributed primitives** (leader election, distributed locks) ensure consistency across nodes. Etcd, a distributed key-value store, provides built-in primitives via its `concurrency` package.  
+
+
+#### Leader Election with Etcd  
+In master-slave architectures, leader election prevents “split-brain” (multiple masters writing conflicting data). Etcd handles election logic, so you can focus on business logic.  
+
+Key methods in `clientv3/concurrency.Election`:  
+- `Campaign(ctx, val string)`: Compete to become leader (blocks until elected, errors, or context cancels).  
+- `Proclaim(ctx, val string)`: Update the leader’s value without triggering a new election.  
+- `Resign(ctx)`: Step down as leader, triggering a new election.  
+- `Leader(ctx)`: Fetch the current leader’s metadata.  
+- `Observe(ctx)`: Watch for leader changes.  
+
+
+##### Example: Electing a Leader  
+```go
+package main
+
+import (
+    "bufio"
+    "context"
+    "flag"
+    "log"
+    "os"
+    "strings"
+    "github.com/coreos/etcd/clientv3"
+    "github.com/coreos/etcd/clientv3/concurrency"
+)
+
+var (
+    nodeID    = flag.Int("id", 0, "node ID")
+    addr      = flag.String("addr", "http://127.0.0.1:2379", "etcd endpoints")
+    electName = flag.String("name", "my-election", "election name")
+)
+
+func main() {
+    flag.Parse()
+    endpoints := strings.Split(*addr, ",")
+    cli, err := clientv3.New(clientv3.Config{Endpoints: endpoints})
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer cli.Close()
+
+    session, err := concurrency.NewSession(cli)
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer session.Close()
+
+    election := concurrency.NewElection(session, *electName)
+    scanner := bufio.NewScanner(os.Stdin)
+
+    for scanner.Scan() {
+        action := scanner.Text()
+        switch action {
+        case "elect":
+            go func() {
+                log.Printf("Node %d campaigning...\n", *nodeID)
+                if err := election.Campaign(context.Background(), fmt.Sprintf("node-%d", *nodeID)); err != nil {
+                    log.Printf("Campaign error: %v\n", err)
+                }
+                log.Printf("Node %d elected as leader!\n", *nodeID)
+            }()
+        case "resign":
+            log.Printf("Node %d resigning...\n", *nodeID)
+            if err := election.Resign(context.TODO()); err != nil {
+                log.Printf("Resign error: %v\n", err)
+            }
+        case "query":
+            resp, err := election.Leader(context.Background())
+            if err != nil {
+                log.Printf("Query leader error: %v\n", err)
+                continue
+            }
+            log.Printf("Current leader: %s (value: %s)\n", resp.Kvs[0].Key, resp.Kvs[0].Value)
+        default:
+            log.Println("Unknown action")
+        }
+    }
+}
+```  
+
+
+#### Distributed Mutex with Etcd  
+Distributed mutexes ensure only one node accesses a shared resource (e.g., a database) at a time. Etcd’s `NewLocker` implements `sync.Locker`, making it intuitive for Go developers.  
+
+```go
+package main
+
+import (
+    "flag"
+    "log"
+    "math/rand"
+    "strings"
+    "time"
+    "github.com/coreos/etcd/clientv3"
+    "github.com/coreos/etcd/clientv3/concurrency"
+)
+
+var (
+    addr     = flag.String("addr", "http://127.0.0.1:2379", "etcd endpoints")
+    lockName = flag.String("name", "my-lock", "lock name")
+)
+
+func main() {
+    flag.Parse()
+    rand.Seed(time.Now().UnixNano())
+    endpoints := strings.Split(*addr, ",")
+    cli, err := clientv3.New(clientv3.Config{Endpoints: endpoints})
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer cli.Close()
+
+    session, err := concurrency.NewSession(cli)
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer session.Close()
+
+    locker := concurrency.NewLocker(session, *lockName)
+    log.Println("Acquiring lock...")
+    locker.Lock()
+    log.Println("Lock acquired!")
+
+    // Simulate work with random duration
+    time.Sleep(time.Duration(rand.Intn(30)) * time.Second)
+
+    log.Println("Releasing lock...")
+    locker.Unlock()
+    log.Println("Lock released.")
+}
+```  
+
+
+### Conclusion  
+Go’s concurrency model excels in both single-process and distributed systems. By mastering:  
+- **Semaphores**: For resource pooling within a process.  
+- **ErrGroup**: For robust task orchestration with error handling.  
+- **Etcd Primitives**: For leader election and distributed locks in microservices.  
+
+You’ll build efficient, resilient systems that scale. Experiment with the code examples, extend third-party libraries, and adapt these patterns to your use cases — whether you’re building a monolith or a distributed microservices ecosystem.  
+
+
+### Mermaid Diagram: Leader Election Flow  
+To visualize leader election with Etcd, here’s a simplified flow:  
+
+```mermaid
+flowchart LR
+    A[Node 1] -->|Campaign| B[Etcd Cluster]
+    C[Node 2] -->|Campaign| B
+    D[Node 3] -->|Campaign| B
+    B --> E{Elect Leader}
+    E -->|Node 1 Wins| F[Node 1 = Leader]
+    F -->|Resign/Timeout| B
+    B -->|New Election| E
+```  
+
+This diagram illustrates how nodes compete via Etcd, elect a leader, and re-elect when the leader steps down.

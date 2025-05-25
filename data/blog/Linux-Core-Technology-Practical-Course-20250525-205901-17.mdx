@@ -1,0 +1,237 @@
+---
+title: "Mastering Linux Page Cache: Fundamentals, Diagnosis, and Real-World Tuning"
+date: "2024-09-25"
+tags: ["Linux", "Page Cache", "Performance Tuning", "Kernel"]
+series: "Linux Core Technology Practical Course"
+categories: "backend"
+summary: "Dive into Linux Page Cache mechanics, learn how to diagnose performance issues, and resolve real-world problems like CPU spikes caused by Transparent Huge Pages. This guide covers fundamentals, tooling, and actionable tuning strategies."
+images:
+  [
+    "/static/images/banners/36.jpeg",
+  ]
+authors: ["default"]
+---
+
+# Mastering Linux Page Cache: Fundamentals, Diagnosis, and Real-World Tuning  
+
+Linux’s Page Cache is a silent workhorse, boosting I/O performance while hiding complexity. But when it misbehaves, it can trigger elusive issues like spiking system load, I/O bottlenecks, or CPU utilization anomalies. This guide demystifies Page Cache—from *what it is* and *why it matters* to *how to diagnose* and *resolve production issues*.  
+
+
+## What Is Page Cache?  
+
+Page Cache is **kernel-managed memory** that caches file-backed data (e.g., files read via `mmap()` or buffered I/O) to reduce disk I/O. Let’s break down its components using metrics from `/proc/meminfo` and tools like `free`:  
+
+```bash
+$ cat /proc/meminfo
+Buffers:            1224 kB
+Cached:           111472 kB
+SwapCached:        36364 kB
+Active:          6224232 kB
+Inactive:         979432 kB
+Active(anon):    6173036 kB
+Inactive(anon):   927932 kB
+Active(file):      51196 kB
+Inactive(file):    51500 kB
+Shmem:             10000 kB
+SReclaimable:      43532 kB
+```  
+
+### Key Components:  
+- **File-backed Pages**: `Active(file) + Inactive(file)`—memory mapped to files (e.g., `mmap()` or buffered I/O). This is where most application-level issues arise.  
+- **SwapCached**: When swap is enabled, pages swapped to disk and then reloaded remain in Page Cache (to avoid re-reading from disk).  
+- **Shmem**: Shared anonymous memory (e.g., `tmpfs`). Rarely a production issue.  
+- **Buffers + Cached + SReclaimable**: Summarized as `buff/cache` in `free`—represents reclaimable memory (including kernel structures like dentries/inodes).  
+
+Visualize Page Cache structure with this flow:  
+
+```mermaid
+flowchart LR
+    A[Page Cache] --> B[File-backed Pages<br>Active(file) + Inactive(file)]
+    A --> C[SwapCached<br>(Only when Swap is enabled)]
+    A --> D[Shmem<br>(Shared Anonymous Mappings e.g., tmpfs)]
+    B --> E[mmap() / Buffered I/O]
+    C --> F[Swap In/Out Mechanism]
+```  
+
+
+## Why Do We Need Page Cache?  
+
+Page Cache exists to **minimize slow disk I/O** by reusing in-memory data. Let’s prove this with a simple experiment:  
+
+1. **Create a 1GB file**:  
+   ```bash
+   dd if=/dev/zero of=/home/yafang/test/dd.out bs=4096 count=$((1024*256))
+   ```  
+
+2. **Flush and drop Page Cache** (ensures the file isn’t cached):  
+   ```bash
+   sync && echo 3 > /proc/sys/vm/drop_caches
+   ```  
+
+3. **First read** (disk I/O, slow):  
+   ```bash
+   time cat /home/yafang/test/dd.out &> /dev/null
+   # Output: real 0m5.733s (disk-bound)
+   ```  
+
+4. **Second read** (Page Cache hit, fast):  
+   ```bash
+   time cat /home/yafang/test/dd.out &> /dev/null
+   # Output: real 0m0.132s (memory-bound)
+   ```  
+
+The second read is **~43x faster**—Page Cache eliminates redundant disk I/O. For most applications, relying on kernel-managed Page Cache is more efficient than building custom caches (e.g., MySQL’s Buffer Pool) or using Direct I/O (which bypasses Page Cache entirely).  
+
+
+## Diagnosing Page Cache-Related Issues  
+
+Page Cache issues often manifest as:  
+- Sudden spikes in system load (`loadavg`).  
+- I/O throughput bottlenecks.  
+- Latency “spikes” in application responses.  
+
+Let’s break down how to isolate if Page Cache is the root cause.  
+
+
+### Step 1: High-Level Assessment with `sar`  
+
+`sar` (System Activity Reporter) is a built-in tool for historical and real-time system metrics. For Page Cache analysis:  
+
+- Use `sar -B` for paging statistics (e.g., `pgscand` for background Page Cache reclamation).  
+- Use `sar -r` for memory utilization.  
+- For Linux 4.20+, use **PSI (Pressure Stall Information)** via `sar` to detect memory pressure:  
+
+  ```bash
+  # Example PSI output for memory pressure
+  some avg10=45.49 avg60=10.23 avg300=5.41 total=76464318
+  full avg10=40.87 avg60=9.05 avg300=4.29 total=58141082
+  ```  
+
+  High `avg10` (10-second average) suggests memory pressure—often due to Page Cache contention.  
+
+
+### Step 2: Deep Dive with Tracepoints & Specialized Tools  
+
+If `sar` points to Page Cache, use advanced tools to pinpoint *why*:  
+
+- **`/proc/vmstat`**: Check metrics like `compact_fail` (memory fragmentation) or `pgscan` (Page Cache reclamation).  
+- **Tracepoints**: Kernel-built hooks to track events (e.g., `mm_compaction_begin` for memory compaction).  
+
+Example: Trace memory compaction events:  
+
+```bash
+# Enable compaction tracepoints
+echo 1 > /sys/kernel/debug/tracing/events/compaction/mm_compaction_begin/enable
+echo 1 > /sys/kernel/debug/tracing/events/compaction/mm_compaction_end/enable 
+
+# View events in real time
+cat /sys/kernel/debug/tracing/trace_pipe
+```  
+
+Output shows which process triggered compaction and latency:  
+
+```
+<...>-49355 [037] .... 1578020.975159: mm_compaction_begin: ...
+<...>-49355 [037] .N.. 1578020.992136: mm_compaction_end: ... (17ms latency)
+```  
+
+
+### Step 3: Analyze Historical Issues with `sar` Logs  
+
+For issues that occurred hours/days ago, use `sar`’s historical logs (stored in `/var/log/sa/` by default). Compare timestamps of application latency spikes with Page Cache metrics (e.g., `pgscand`, PSI data).  
+
+
+### Diagnosis Workflow  
+
+```mermaid
+flowchart TB
+    A[Identify Symptom<br>e.g., Load Spike, Latency] --> B[Run sar -B/-r/-P<br>Check PSI, pgscan, compact_fail]
+    B --> C{Page Cache Anomalies?}
+    C -->|Yes| D[Enable Tracepoints<br>Analyze compaction, workingset]
+    C -->|No| E[Investigate Locks, I/O, Network]
+    D --> F[Use Automated Tools<br>e.g., perf script, eBPF]
+```  
+
+
+## Real-World Case: Transparent Huge Pages (THP) Causing CPU Spikes  
+
+Transparent Huge Pages (THP) aim to boost performance by using 2MB pages (vs. 4KB default), reducing TLB misses. But misconfiguration can cause severe issues.  
+
+### The Problem: Intermittent CPU Spikes  
+
+A service reported random CPU spikes (sys utilization >15% for seconds). Here’s how we debugged it:  
+
+
+#### Step 1: Refine CPU Metrics with `top`  
+
+`top` shows CPU breakdown (us=user, sy=system, wa=I/O wait, etc.). The spikes originated in `sy` (kernel time), so we focused on kernel activity.  
+
+
+#### Step 2: Capture Kernel-Level Traces with `sysrq`  
+
+`sysrq` (System Request Key) captures system snapshots. We scripted it to trigger on high `sy` utilization:  
+
+```bash
+#!/bin/sh
+while [ 1 ]; do
+    top -bn2 | grep "Cpu(s)" | tail -1 | awk '{
+        if ($2 < 30.0 && $4 > 15.0) { # us <30%, sy >15%
+            # Log timestamps and sysrq trigger
+            "date" | getline date; split(date, str, " ");
+            prefix=sprintf("%s_%s_%s_%s", str[2],str[3], str[4], str[5]);
+            sys_usr_file=sprintf("/tmp/%s_info.highsys", prefix);
+            print $2 > sys_usr_file; print $4 >> sys_usr_file;
+            system("echo t > /proc/sysrq-trigger"); # Capture task snapshot
+        }
+    }'
+    sleep 60
+done
+```  
+
+
+#### Step 3: Analyze `sysrq` Output  
+
+`dmesg` showed Java threads stuck in **memory compaction** while allocating THP (2MB pages). The kernel lacked contiguous 2MB memory, so it spent excessive time moving pages (a slow, lock-heavy operation in older kernels like 2.6.32).  
+
+
+#### Step 4: Resolve by Disabling THP  
+
+THP wasn’t helping this workload (poor data locality), so we disabled it:  
+
+```bash
+echo never > /sys/kernel/mm/transparent_hugepage/enabled
+```  
+
+The spikes vanished. For workloads that *do* benefit from THP, use `madvise` (app-controlled allocation) instead of `always`.  
+
+
+### THP Compaction Flow (Why It’s Slow)  
+
+```mermaid
+flowchart LR
+    A[THP Allocation Request] --> B{Contiguous 2MB Free?}
+    B -->|No| C[Trigger Direct Compaction]
+    C --> D[Scan Movable Pages Forward]
+    C --> E[Scan Free Pages Backward]
+    D --> F[Migrate Movable Pages to Free Regions]
+    E --> F
+    F --> G[Allocate Contiguous 2MB for THP]
+    B -->|Yes| G
+```  
+
+
+## Best Practices for Page Cache Management  
+
+1. **Monitor Proactively**: Use `sar`, `ps`, and `/proc/vmstat` to track Page Cache metrics (e.g., `pgscan`, `compact_fail`).  
+2. **Tooling for Deep Dive**: Leverage `ftrace`, `eBPF`, and `perf` for kernel-level insights. For automated analysis, use scripts like `drsnoop.py` (eBPF-based).  
+3. **THP Tuning**: Disable THP if unsure (`echo never > ...`). For performance-critical apps with good data locality, use `madvise` to opt-in.  
+4. **Swap Caution**: Disable swap in production (if possible) to avoid SwapCached overhead and I/O spikes.  
+
+
+## Final Thoughts  
+
+Page Cache is a double-edged sword: it accelerates I/O but can introduce hidden bottlenecks. By mastering diagnostic tools (`sar`, tracepoints, `sysrq`) and understanding edge cases like THP, you can turn Page Cache from a mystery into a lever for performance.  
+
+Remember: *Observe first, then optimize*. Use metrics to validate hypotheses, and always test changes in staging before production.  
+
+Happy debugging!

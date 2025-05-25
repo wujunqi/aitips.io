@@ -1,0 +1,373 @@
+---
+title: 'Optimize Load Balancing with eBPF: Environment Setup, Socket Programs, and XDP Deep Dive'
+date: '2025-05-25'
+tags: ['eBPF', 'Load Balancing', 'Linux Kernel', 'Network Optimization']
+series: "eBPF core technologies and actual combat"
+categories: "backend"
+summary: 'Learn to set up eBPF development environments on legacy Linux systems, optimize load balancer performance with socket eBPF programs, and build high-performance load balancers using XDP. This guide covers practical steps, code examples, and performance benchmarks.'
+images:
+  [
+    '/static/images/banners/14.jpeg',
+  ]
+authors: ['default']
+---
+
+# Optimize Load Balancing with eBPF: Environment Setup, Socket Programs, and XDP Deep Dive  
+
+eBPF (Extended Berkeley Packet Filter) has revolutionized Linux kernel - level observability and performance optimization. In network - intensive scenarios like load balancing, eBPF enables developers to bypass traditional kernel stacks, reducing latency and increasing throughput. This guide combines three practical eBPF use cases - **development environment setup**, **socket - based load balancing optimization**, and **XDP - powered high - performance load balancing** - into a comprehensive resource for North American developers.  
+
+
+## Part 1: eBPF Development Environment Setup  
+
+Before delving into eBPF - powered load balancing, make sure your Linux environment supports modern eBPF features. We'll cover the setup for both **modern distributions** (such as Ubuntu 21.10) and **legacy systems** (such as CentOS Stream, Ubuntu 18.04).  
+
+
+### 1.1 Choose a Modern Linux Distribution (Recommended)  
+For the latest eBPF features (kernel ≥ 5.0), use a modern distribution like Ubuntu 21.10, Fedora 31, or Debian 11. Tools like `Vagrant` simplify virtual machine (VM) creation:  
+
+```bash
+# Create an Ubuntu 21.10 VM
+vagrant init ubuntu/impish64
+vagrant up
+vagrant ssh
+```  
+
+Once inside the VM, update packages and install eBPF dependencies (e.g., `libbpf - dev`, `bpftool`) using your package manager.  
+
+
+### 1.2 Legacy System Support (CentOS Stream, Ubuntu 18.04)  
+Many enterprises still use older distributions. Here's how to enable eBPF tooling on **CentOS Stream** and **Ubuntu 18.04**.    
+
+#### CentOS Stream: Install BCC & bpftrace from Source  
+CentOS Stream’s default `bcc - tools` (v0.19.0) is outdated. Build BCC v0.24.0 from source:  
+
+```bash
+# Install build tools
+sudo dnf makecache --refresh
+sudo dnf groupinstall -y "Development tools"
+sudo dnf install -y git bison flex cmake3 clang llvm bpftool elfutils - libelf - devel clang - devel llvm - devel ncurses - devel
+
+# Build BCC v0.24.0
+git clone -b v0.24.0 https://github.com/iovisor/bcc.git
+mkdir bcc/build && cd bcc/build
+cmake -DENABLE_LLVM_SHARED=1 ..
+make && sudo make install
+cmake -DPYTHON_CMD=python3 .. # Build Python 3 bindings
+pushd src/python/ && make && sudo make install && popd
+```  
+
+For `bpftrace`, use a container (Podman, since CentOS Stream lacks Docker by default):  
+
+```bash
+sudo dnf install -y podman
+podman pull quay.io/iovisor/bpftrace:master - vanilla_llvm_clang_glibc2.23
+podman run --security - opt label=disable -v $(pwd):/output quay.io/iovisor/bpftrace:master - vanilla_llvm_clang_glibc2.23 /bin/bash -c "cp /usr/bin/bpftrace /output"
+```  
+
+
+#### Ubuntu 18.04: Install BCC & bpftrace from Source  
+Ubuntu 18.04’s package manager also provides outdated eBPF tools. Adapt the above steps using `apt`:  
+
+```bash
+# Install build tools
+sudo apt update
+sudo apt install -y bison build - essential cmake flex git libedit - dev libllvm6.0 llvm - 6.0 - dev libclang - 6.0 - dev python zlib1g - dev libelf - dev libfl - dev python3 - distutils linux - tools - $(uname - r)
+
+# Build BCC v0.24.0 (same as CentOS Stream)
+git clone -b v0.24.0 https://github.com/iovisor/bcc.git
+mkdir bcc/build && cd bcc/build
+cmake -DENABLE_LLVM_SHARED=1 ..
+make && sudo make install
+cmake -DPYTHON_CMD=python3 .. 
+pushd src/python/ && make && sudo make install && popd
+```  
+
+For `bpftrace`, use Docker (preinstalled on Ubuntu 18.04):  
+
+```bash
+sudo apt install -y docker.io
+sudo docker pull quay.io/iovisor/bpftrace:master - vanilla_llvm_clang_glibc2.23
+sudo docker run -v $(pwd):/output quay.io/iovisor/bpftrace:master - vanilla_llvm_clang_glibc2.23 /bin/bash -c "cp /usr/bin/bpftrace /output"
+```  
+
+
+### 1.3 Upgrade bpftool from Kernel Source  
+If `bpftool` throws `Error: No libbfd support`, recompile it from kernel source:  
+
+1. **Download kernel source** (use distribution tools or `kernel.org`).  
+2. **Install binutils - dev** (provides `libbfd`):  
+   - CentOS: `sudo dnf install -y binutils - devel`  
+   - Ubuntu: `sudo apt install -y binutils - dev`  
+3. **Recompile bpftool**:  
+
+```bash
+# Navigate to kernel source directory
+make -C tools/bpf/bpftool
+sudo make install -C tools/bpf/bpftool/
+```  
+
+
+### 1.4 Kernel Configuration & Compilation  
+To enable eBPF features like `CONFIG_DEBUG_INFO_BTF=y`, recompile the kernel:  
+
+```bash
+# Copy current kernel config
+cp -v /boot/config - $(uname - r) .config
+
+# Edit config (enable DEBUG_INFO, DEBUG_INFO_BTF)
+make menuconfig
+# Search for "DEBUG_INFO" and enable required options
+
+# Compile & install
+make -j $(getconf _NPROCESSORS_ONLN)
+sudo make modules_install
+sudo make headers_install
+sudo make install
+```  
+
+```mermaid
+flowchart LR
+    A[Copy Current Kernel Config] --> B[Run make menuconfig]
+    B --> C[Search for DEBUG_INFO]
+    C --> D[Enable Required Options]
+    D --> E[Save Config]
+    E --> F[Compile & Install Kernel]
+```  
+
+
+## Part 2: Optimize Load Balancing with Socket eBPF Programs  
+
+Traditional load balancers (like Nginx) route traffic through the full Linux kernel stack, which introduces latency. Socket eBPF programs bypass this stack by redirecting traffic **at the socket layer**.  
+
+
+### 2.1 Baseline: Nginx Load Balancer Performance  
+First, measure Nginx’s default performance. Deploy Nginx, two web servers, and a client in Docker:  
+
+```bash
+# Start containers
+docker run -itd --name=http1 --hostname=http1 feisky/webserver
+docker run -itd --name=http2 --hostname=http2 feisky/webserver
+docker run -itd --name=client alpine
+docker run -itd --name=nginx nginx
+
+# Configure Nginx upstream
+IP1=$(docker inspect http1 -f '{{.NetworkSettings.Networks.default.IPAddress}}')
+IP2=$(docker inspect http2 -f '{{.NetworkSettings.Networks.default.IPAddress}}')
+cat > nginx.conf &lt;&lt;EOF
+upstream webservers {
+    server $IP1;
+    server $IP2;
+}
+server {
+    listen 80;
+    location / {
+        proxy_pass http://webservers;
+    }
+}
+EOF
+docker cp nginx.conf nginx:/etc/nginx/nginx.conf
+docker exec nginx nginx -s reload
+```  
+
+Test with `wrk` (install in the client container):  
+
+```bash
+docker exec -it client sh
+apk add wrk
+wrk -c100 "http://$(docker inspect nginx -f '{{.NetworkSettings.Networks.default.IPAddress}}')"
+```  
+
+Expected baseline: around 13,800 requests per second (req/s) with 7.5ms latency.  
+
+
+### 2.2 Socket eBPF Program Architecture  
+We use two eBPF program types:  
+- `BPF_PROG_TYPE_SOCK_OPS`: Track socket creation and populate a `SOCKHASH` map.  
+- `BPF_PROG_TYPE_SK_MSG`: Redirect traffic using the `SOCKHASH` map.  
+
+
+#### Step 1: Define the Socket Hash Map  
+Create `sockops.h` to define the socket key (5 - tuple: IPs, ports, protocol) and map:  
+
+```c
+struct sock_key {
+    __u32 sip;    // Source IP (network byte order)
+    __u32 dip;    // Destination IP (network byte order)
+    __u32 sport;  // Source port (network byte order)
+    __u32 dport;  // Destination port (network byte order)
+    __u32 family; // Protocol family (e.g., AF_INET)
+};
+
+struct bpf_map_def SEC("maps") sock_ops_map = {
+    .type = BPF_MAP_TYPE_SOCKHASH,
+    .key_size = sizeof(struct sock_key),
+    .value_size = sizeof(int),
+    .max_entries = 65535,
+    .map_flags = 0,
+};
+```  
+
+
+#### Step 2: Populate the Socket Map (SOCK_OPS Program)  
+Create `sockops.bpf.c` to track socket establishment and update the map:  
+
+```c
+#include <linux/bpf.h&gt;
+#include <bpf/bpf_endian.h&gt;
+#include <bpf/bpf_helpers.h>
+#include <sys/socket.h>
+#include "sockops.h"
+
+SEC("sockops")
+int bpf_sockmap(struct bpf_sock_ops *skops) {
+    if (skops->family != AF_INET) return BPF_OK; // Skip non - IPv4
+
+    // Only track established connections
+    if (skops->op != BPF_SOCK_OPS_PASSIVE_ESTABLISHED_CB && 
+        skops->op != BPF_SOCK_OPS_ACTIVE_ESTABLISHED_CB) {
+        return BPF_OK;
+    }
+
+    struct sock_key key = {
+        .dip = skops->remote_ip4,
+        .sip = skops->local_ip4,
+        .sport = bpf_htonl(skops->local_port), // Convert to network byte order
+        .dport = skops->remote_port,
+        .family = skops->family,
+    };
+
+    bpf_sock_hash_update(skops, &sock_ops_map, &key, BPF_NOEXIST);
+    return BPF_OK;
+}
+
+char LICENSE[] SEC("license") = "Dual BSD/GPL";
+```  
+
+
+#### Step 3: Redirect Traffic (SK_MSG Program)  
+Create `sockredir.bpf.c` to redirect traffic using the socket map:  
+
+```c
+#include &lt;linux/bpf.h&gt;
+#include <bpf/bpf_endian.h>
+#include <bpf/bpf_helpers.h>
+#include &lt;sys/socket.h&gt;
+#include "sockops.h"
+
+SEC("sk_msg")
+int bpf_redir(struct sk_msg_md *msg) {
+    struct sock_key key = {
+        .sip = msg->remote_ip4,
+        .dip = msg->local_ip4,
+        .dport = bpf_htonl(msg->local_port), // Convert to network byte order
+        .sport = msg->remote_port,
+        .family = msg->family,
+    };
+
+    bpf_msg_redirect_hash(msg, &sock_ops_map, &key, BPF_F_INGRESS);
+    return SK_PASS;
+}
+
+char LICENSE[] SEC("license") = "Dual BSD/GPL";
+```  
+
+
+### 2.3 Load & Attach eBPF Programs  
+Use `bpftool` to load programs and attach them to cgroups/socket events:  
+
+```bash
+# Load sock_ops program and map
+sudo bpftool prog load sockops.bpf.o /sys/fs/bpf/sockops type sockops pinmaps /sys/fs/bpf
+sudo bpftool cgroup attach /sys/fs/cgroup/ sock_ops pinned /sys/fs/bpf/sockops
+
+# Load sk_msg program
+sudo bpftool prog load sockredir.bpf.o /sys/fs/bpf/sockredir type sk_msg map name sock_ops_map pinned /sys/fs/bpf/sock_ops_map
+sudo bpftool prog attach pinned /sys/fs/bpf/sockredir msg_verdict pinned /sys/fs/bpf/sock_ops_map
+```  
+
+
+### 2.4 Performance Boost  
+Re - run the `wrk` test. Socket eBPF reduces latency to around 6.9ms and increases throughput to around 15,300 req/s—a **10 - 15% improvement** over baseline.  
+
+
+## Part 3: High - Performance Load Balancing with XDP  
+
+XDP (eXpress Data Path) runs **before the Linux kernel network stack**, enabling ultra - low - latency packet processing. Let's build an XDP - powered load balancer.  
+
+
+### 3.1 XDP Program Basics  
+XDP processes packets at the driver level, modifying headers (Ethernet, IP, TCP) to redirect traffic. Unlike socket programs, XDP works with raw packet data (no socket context).  
+
+
+### 3.2 Develop the XDP eBPF Program  
+Create `xdp - proxy.bpf.c` to parse packets, modify headers, and load balance:  
+
+```c
+#include &lt;linux/bpf.h&gt;
+#include &lt;bpf/bpf_endian.h&gt;
+#include <bpf/bpf_helpers.h>
+#include <linux/if_ether.h>
+#include &lt;linux/ip.h&gt;
+#include <linux/tcp.h>
+
+// Define container IPs/MACs (network byte order for IPs)
+#define CLIENT_IP 0x40011ac   // 172.17.0.4
+#define LB_IP     0x50011ac   // 172.17.0.5
+#define WEB1_IP   0x20011ac   // 172.17.0.2
+#define WEB2_IP   0x30011ac   // 172.17.0.3
+
+// Last byte of MAC addresses (first 5 bytes are identical)
+#define CLIENT_MAC_SUFFIX 0x04
+#define LB_MAC_SUFFIX     0x05
+#define WEB1_MAC_SUFFIX   0x02
+#define WEB2_MAC_SUFFIX   0x03
+
+SEC("xdp")
+int xdp_proxy(struct xdp_md *ctx) {
+    void *data = (void *)(long)ctx->data;
+    void *data_end = (void *)(long)ctx->data_end;
+
+    // Parse Ethernet header
+    struct ethhdr *eth = data;
+    if (data + sizeof(*eth) > data_end) return XDP_ABORTED;
+
+    // Parse IP header (only IPv4)
+    if (eth->h_proto != bpf_htons(ETH_P_IP)) return XDP_PASS;
+    struct iphdr *iph = data + sizeof(*eth);
+    if (data + sizeof(*eth) + sizeof(*iph) > data_end) return XDP_ABORTED;
+    if (iph->protocol != IPPROTO_TCP) return XDP_PASS;
+
+    // Load balance logic
+    if (iph->saddr == CLIENT_IP) { // Client -> LB -> Webserver
+        iph->daddr = (bpf_ktime_get_ns() & 1) ? WEB2_IP : WEB1_IP; // Random selection
+        eth->h_dest[5] = (bpf_ktime_get_ns() & 1) ? WEB2_MAC_SUFFIX : WEB1_MAC_SUFFIX;
+    } else { // Webserver -> LB -> Client
+        iph->daddr = CLIENT_IP;
+        eth->h_dest[5] = CLIENT_MAC_SUFFIX;
+    }
+
+    // Rewrite source to LB
+    iph->saddr = LB_IP;
+    eth->h_source[5] = LB_MAC_SUFFIX;
+
+    // Update IP checksum
+    iph->check = 0;
+    unsigned long long csum = bpf_csum_diff(0, 0, (unsigned int *)iph, sizeof(*iph), 0);
+    iph->check = ~((csum & 0xffff) + (csum >> 16));
+
+    return XDP_TX; // Forward packet
+}
+
+char LICENSE[] SEC("license") = "Dual BSD/GPL";
+```  
+
+
+### 3.3 Compile & Deploy XDP  
+Compile the XDP program and load it into a Docker container:  
+
+```bash
+# Compile to BPF bytecode
+clang -g -O2 -target bpf -D__TARGET_ARCH_x86 -I/usr/include/x86_64 - linux - gnu -I. -c xdp - proxy.bpf.c -o xdp - proxy.bpf.o
+
+# Run a privileged container for XDP
+docker run -itd --name=lb --privileged -v /sys/kernel/debug:/sys/kernel/debug

@@ -1,0 +1,270 @@
+---
+title: "Hands-On Spark: MLlib, SQL, and Structured Streaming for Data Engineers"
+date: "2025-05-25"
+tags: ["Spark", "MLlib", "Spark SQL", "Structured Streaming", "Big Data"]
+series: "Start with Spark"
+categories: "big-data"
+summary: "Learn Spark's core modules—MLlib for machine learning, Spark SQL for optimized data processing, and Structured Streaming for real-time analytics—through practical projects like house price prediction, distributed query optimization, and streaming word count."
+images:
+  [
+    "/static/images/banners/125.jpeg",
+  ]
+authors: ["default"]
+---
+
+Apache Spark has become the backbone of big data processing, enabling scalable analytics across batch, streaming, and machine learning workloads. In this guide, we’ll dive into three core Spark modules through **hands-on projects**—perfect for North American developers looking to build practical skills:  
+
+1. **Spark MLlib**: Predict house prices with a machine learning pipeline.  
+2. **Spark SQL & DataFrames**: Understand how DataFrames enable optimized distributed queries (and why they’re better than RDDs).  
+3. **Structured Streaming**: Build a real-time “streaming Word Count” app.  
+
+
+## Part 1: Machine Learning with Spark MLlib  
+
+Let’s start with a classic machine learning task: *predicting house prices* using Kaggle’s [House Prices - Advanced Regression Techniques](https://www.kaggle.com/c/house-prices-advanced-regression-techniques) dataset. This project teaches ML fundamentals and Spark MLlib’s workflow.  
+
+
+### Step 1: Understand the Problem & Data  
+The Kaggle competition provides 79 features (e.g., lot size, number of rooms) and historical sale prices for homes in Iowa (2006–2010). Our goal: train a model to predict prices on unseen data.  
+
+Download the data (4 files: `train.csv`, `test.csv`, etc.). Key files:  
+- `train.csv`: *Training data* (features + known prices) to train the model.  
+- `test.csv`: *Testing data* (features only) to evaluate model “generalization” (how well it predicts unseen data).  
+
+
+### Step 2: Machine Learning Basics (for Beginners)  
+Machine learning mirrors *human learning*:  
+- **Human**: Learn rules from experience → apply to new situations.  
+- **Machine**: Learn patterns from *training data* → predict on *testing data*.  
+
+Formal definitions:  
+- **Model**: A mathematical structure (e.g., linear regression) that captures patterns.  
+- **Training**: Adjust model *parameters* to minimize prediction error (via optimization algorithms like gradient descent).  
+- **Testing**: Evaluate model performance on unseen data (e.g., using RMSE for regression tasks).  
+
+
+### Step 3: Build a Model with Spark MLlib  
+
+We’ll use **linear regression** (a simple model for predicting continuous values like house prices). Here’s the workflow:  
+
+#### 1. Load & Explore Data  
+Use Spark’s `SparkSession` to load `train.csv` as a DataFrame (Spark’s structured data API):  
+
+```scala
+import org.apache.spark.sql.DataFrame
+
+val filePath: String = "/path/to/train.csv"
+val trainDF: DataFrame = spark.read
+  .format("csv")
+  .option("header", "true")  // Use first row as column names
+  .load(filePath)
+
+trainDF.show(5)   // Preview first 5 rows
+trainDF.printSchema  // View column types (all strings by default)
+```  
+
+
+#### 2. Prepare Features  
+ML models need *numerical features*. For simplicity, we’ll use 4 numeric columns: `LotArea`, `GrLivArea`, `TotalBsmtSF`, `GarageArea`, and the target `SalePrice`.  
+
+Convert columns to integers and combine features into a *feature vector* (required by MLlib):  
+
+```scala
+import org.apache.spark.sql.types.IntegerType
+import org.apache.spark.ml.feature.VectorAssembler
+import org.apache.spark.sql.functions.col
+
+// Select and cast columns to Integer
+val typedDF = trainDF
+  .select("LotArea", "GrLivArea", "TotalBsmtSF", "GarageArea", "SalePrice")
+  .withColumn("LotArea", col("LotArea").cast(IntegerType))
+  .withColumn("GrLivArea", col("GrLivArea").cast(IntegerType))
+  .withColumn("TotalBsmtSF", col("TotalBsmtSF").cast(IntegerType))
+  .withColumn("GarageArea", col("GarageArea").cast(IntegerType))
+  .withColumn("SalePrice", col("SalePrice").cast(IntegerType))
+
+// Combine features into a single vector column
+val features = Array("LotArea", "GrLivArea", "TotalBsmtSF", "GarageArea")
+val assembler = new VectorAssembler()
+  .setInputCols(features)
+  .setOutputCol("features")
+
+val featuresDF = assembler.transform(typedDF).select("features", "SalePrice")
+```  
+
+
+#### 3. Train a Linear Regression Model  
+Split data into training (70%) and validation (30%) sets. Then train:  
+
+```scala
+import org.apache.spark.ml.regression.LinearRegression
+
+// Split data
+val Array(trainSet, valSet) = featuresDF.randomSplit(Array(0.7, 0.3))
+
+// Define and train the model
+val lr = new LinearRegression()
+  .setLabelCol("SalePrice")  // Target column
+  .setFeaturesCol("features")  // Feature vector column
+  .setMaxIter(10)  // Max training iterations
+
+val lrModel = lr.fit(trainSet)
+```  
+
+
+#### 4. Evaluate Model Performance  
+Use **RMSE** (Root Mean Squared Error) to measure prediction error. Lower RMSE = better fit:  
+
+```scala
+val trainingSummary = lrModel.summary
+println(s"RMSE: ${trainingSummary.rootMeanSquaredError}")
+```  
+
+In our test, RMSE was ~45,800 (while house prices range from ~$35k to $755k). This “high” error happens because:  
+- We used only 4 simple features (real models need more features + engineering).  
+- Linear regression is too simple for complex relationships.  
+
+We’ll improve this in future lessons—but this is a solid MLlib foundation!  
+
+
+## Part 2: Spark SQL & DataFrames: Beyond RDDs  
+
+RDDs were Spark’s first API, but they have limitations. Let’s see why **DataFrames** (and Spark SQL) are better for most jobs.  
+
+
+### Problem with RDDs: Limited Optimization  
+RDD transformations (like `map`, `filter`) use *higher-order functions* (e.g., `map(f)` where `f` is your custom logic). Spark *knows* you want to `map`—but not *how* you’re mapping. This makes it hard to optimize execution.  
+
+
+### DataFrames: Structure = Optimization  
+DataFrames are *structured datasets with a schema* (column names + types). This lets Spark:  
+1. Use **DSL operators** (e.g., `select`, `filter`, `groupBy`) with clear logic.  
+2. Optimize queries via **Spark SQL** (an optimization layer on top of Spark Core).  
+
+
+### How Spark SQL Optimizes Queries  
+Spark SQL has two core components:  
+
+#### 1. Catalyst Optimizer  
+Catalyst optimizes query *execution plans* in two phases:  
+- **Logical Optimization**: Apply rules like *predicate pushdown* (push filters closer to data sources) and *column pruning* (only read needed columns).  
+- **Physical Optimization**: Choose efficient execution strategies (e.g., which join algorithm to use).  
+
+#### 2. Tungsten  
+Tungsten optimizes *data storage* and *code execution*:  
+- **Unsafe Row**: A compact binary format to store data (faster than Java objects).  
+- **Whole-Stage Code Generation (WSCG)**: Merge multiple operations into a single optimized function (reduces overhead).  
+
+
+### Example: Optimized Data Processing  
+Imagine analyzing ride-sharing data (similar to Uber’s trip records). With DataFrames, Spark SQL would:  
+- Push filters (e.g., “trips after 2024”) to the data source (predicate pushdown).  
+- Only read columns needed (column pruning).  
+- Choose the fastest join strategy for large datasets.  
+
+
+## Part 3: Real-Time Processing with Structured Streaming  
+
+Batch processing works for static data—but modern apps need *real-time* analytics. Enter **Structured Streaming**: Spark’s API for processing infinite data streams.  
+
+
+### Core Concepts  
+- **Source**: Where data comes from (e.g., Kafka, files, sockets).  
+- **Sink**: Where processed data goes (e.g., Kafka, files, console).  
+- **Processing Engine**: Applies transformations (filter, aggregate, etc.) to streaming data.  
+
+
+### Hands-On: Streaming Word Count  
+We’ll build an app that counts words in *real-time* as data flows in (via a socket).  
+
+#### 1. Setup: Send Data via Netcat  
+In one terminal, start a socket server (listens for text):  
+```bash
+nc -lk 9999  # Listen on port 9999
+```  
+
+
+#### 2. Read Streaming Data  
+In Spark, use `readStream` to read from the socket:  
+
+```scala
+import org.apache.spark.sql.DataFrame
+
+val host = "127.0.0.1"
+val port = "9999"
+
+val streamDF: DataFrame = spark.readStream
+  .format("socket")
+  .option("host", host)
+  .option("port", port)
+  .load()
+```  
+
+
+#### 3. Process Data (Word Count)  
+Split lines into words, then count:  
+
+```scala
+import org.apache.spark.sql.functions.{split, explode, count}
+
+val wordCountDF = streamDF
+  .withColumn("words", split($"value", " "))  // Split line into words
+  .withColumn("word", explode($"words"))  // Flatten array to rows
+  .groupBy("word")
+  .count()  // Count words
+```  
+
+
+#### 4. Write to Sink (Console)  
+Use `writeStream` to output results to the console. Choose an **output mode**:  
+- `complete`: Output all data processed so far.  
+- `update`: Output only changed rows.  
+
+```scala
+wordCountDF.writeStream
+  .format("console")
+  .option("truncate", "false")
+  .outputMode("update")  // Try "complete" too!
+  .start()
+  .awaitTermination()  // Keep app running until stopped
+```  
+
+
+#### 5. Test the Stream  
+In the netcat terminal, type lines (e.g., `hello spark`, `spark is fun`). The Spark console will show word counts updating in real-time!  
+
+
+## Key Takeaways  
+
+1. **Spark MLlib** simplifies machine learning at scale. Start with simple models (like linear regression) and iterate with feature engineering.  
+2. **DataFrames & Spark SQL** enable powerful optimizations (via Catalyst and Tungsten) that RDDs can’t match. Use them for most ETL/analytics jobs.  
+3. **Structured Streaming** brings batch-like simplicity to real-time data. Master sources, sinks, and output modes for low-latency applications.  
+
+
+Ready to go deeper? Next, we’ll explore advanced feature engineering in MLlib, Spark SQL’s optimization internals, and production-grade streaming with Kafka. Stay tuned!  
+
+
+### Visual Summaries (Mermaid Diagrams)  
+
+#### Machine Learning Workflow  
+```mermaid
+flowchart LR
+    A[Training Data&lt;br /&gt;(train.csv)] --> B[Feature Engineering&lt;br /&gt;(VectorAssembler)]
+    B --> C[Model Training&lt;br /&gt;(LinearRegression)]
+    C --> D[Model Evaluation&lt;br /&gt;(RMSE)]
+    D --> E[Predict on Test Data&lt;br /&gt;(test.csv)]
+```  
+
+#### Spark SQL Architecture  
+```mermaid
+flowchart LR
+    A[DataFrame Code] --> B[Spark SQL&lt;br /&gt;(Catalyst + Tungsten)]
+    B --> C[Spark Core&lt;br /&gt;(Execution Engine)]
+```  
+
+#### Structured Streaming Flow  
+```mermaid
+flowchart LR
+    S[Source&lt;br /&gt;(Socket, Kafka, Files)] --> P[Processing&lt;br /&gt;(Filter, Aggregate, etc.)]
+    P --> K[Sink&lt;br /&gt;(Console, Kafka, Files)]
+```

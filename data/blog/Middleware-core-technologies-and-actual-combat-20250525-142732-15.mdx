@@ -1,0 +1,276 @@
+---
+title: "Core Techniques in Distributed Systems: Dubbo, Messaging Blue-Green, and Java Multithreading"
+date: "2025-05-25"
+tags: ["Dubbo", "Message Queue", "Java", "Multithreading", "Blue-Green Deployment"]
+series: "Middleware core technologies and actual combat"
+categories: "backend"
+summary: "This article explores three critical areas of distributed systems: Dubbo's microservices design, blue-green deployment with message brokers, and Java multithreading best practices. Learn about service registration, messaging isolation, thread pooling, and design patterns through practical examples."
+images: ["/static/images/banners/8.jpeg"]
+authors: ["default"]
+---
+
+# Core Techniques in Distributed Systems: Dubbo, Messaging Blue-Green, and Java Multithreading  
+
+Distributed systems power modern applications, but building them requires mastering complex components. This guide dives into three critical areas: **Dubbo’s microservices architecture**, **blue-green deployment with message brokers**, and **Java multithreading patterns**. We’ll break down core concepts with real-world examples and actionable insights.  
+
+
+## Part 1: Dubbo’s Microservices Design Principles  
+
+Apache Dubbo is a cornerstone of microservices infrastructure, enabling service registration, remote calls, and extensibility. Let’s explore its core mechanisms.  
+
+
+### 1. Service Registration & Dynamic Discovery  
+Dubbo uses a registry (e.g., ZooKeeper) to manage service endpoints. Key roles include:  
+- **Provider**: Registers services on startup.  
+- **Consumer**: Subscribes to services and receives real-time provider updates.  
+- **Registry**: Stores service metadata and propagates changes.  
+- **Monitor**: Tracks metrics like latency and error rates.  
+
+```mermaid
+flowchart LR
+    Registry[Registry]
+    Provider[Provider] --> Registry
+    Consumer[Consumer] --> Registry
+    Monitor[Monitor] --> Registry & Provider & Consumer
+    Provider --> Consumer
+```  
+
+#### ZooKeeper Implementation  
+ZooKeeper organizes services under the path `/dubbo/{ServiceName}`, with child nodes for `providers`, `consumers`, `routers`, and `configurators`:  
+
+```mermaid
+flowchart TB
+    Root[/dubbo/]
+    Service[ServiceName] --> Root
+    Providers[providers] --> Service
+    Consumers[consumers] --> Service
+    Routers[routers] --> Service
+    Configurators[configurators] --> Service
+```  
+
+- Providers create *ephemeral nodes* in `providers/` (storing IP/port).  
+- Consumers subscribe to `providers/` and use ZooKeeper’s `watch` mechanism to detect changes (e.g., new instances or failures).  
+- `configurators/` supports dynamic config updates without restarting services.  
+
+
+### 2. Service Invocation Mechanics  
+Dubbo’s RPC calls involve **service discovery, load balancing, routing, and failover**:  
+
+```mermaid
+flowchart LR
+    Consumer --> ServiceDiscovery[Service Discovery]
+    ServiceDiscovery --> LoadBalance[Load Balance]
+    LoadBalance --> Router[Router]
+    Router --> Failover[Failover Strategy]
+    Failover --> Provider
+```  
+
+#### Load Balancing  
+Default algorithms include Random, Weighted Random, Least Active Connections, and Consistent Hash.  
+
+#### Routing & Gray Release  
+Routes filter providers (e.g., *“send requests for org ID 102 to 192.168.3.102”*). This enables gray release (testing new versions with a subset of traffic).  
+
+#### Failover Strategies  
+Choose how to handle errors:  
+- `failover`: Retry on another provider (ideal for idempotent operations).  
+- `failfast`: Return an error immediately.  
+- `failsafe`: Log errors and return success (e.g., for audit logs).  
+
+
+### 3. Network Communication Model  
+Dubbo uses a `Header + Body` protocol for efficiency:  
+- **Header**: Fixed-length metadata (e.g., total packet size).  
+- **Body**: Serialized payload (default: Hessian2; supports Protobuf/Kryo).  
+
+#### Thread Dispatching  
+Dubbo optimizes thread usage with strategies like:  
+- `all`: Route all requests (except IO/heartbeats) to business threads.  
+- `direct`: Process requests directly in IO threads (low latency for simple tasks).  
+
+
+### 4. Extensibility via SPI  
+Dubbo’s SPI (Service Provider Interface) lets you extend core components (e.g., add gRPC as a transport). Place implementations in `META-INF/dubbo.internal/` (filename = interface fully qualified name).  
+
+#### Filter Chain for Custom Logic  
+Add pre/post-processing (e.g., logging, metrics) with filters. Chains run on both the consumer (pre-invocation) and provider (post-decode, pre-business logic).  
+
+
+### 5. Generic Invocation  
+Traditional Dubbo requires shared API JARs between providers and consumers. **Generic invocation** uses `Map` to pass parameters, eliminating JAR dependencies. Providers deserialize `Map` to domain objects via filters, enabling flexible gateways.  
+
+
+## Part 2: Blue-Green Deployment with Message Brokers  
+
+Blue-green deployment reduces downtime by routing traffic between two environments (*blue* = old, *green* = new). For message-driven systems, isolation is key.  
+
+
+### Isolation Mechanisms  
+Two approaches isolate messages between environments:  
+
+
+#### 1. Message Attribute Isolation  
+Use a single topic, but tag messages with a `color` attribute (e.g., `BLUE`/`GREEN`). Consumers filter messages by this attribute.  
+
+```mermaid
+flowchart LR
+    Producer[Producer] -->|Add color property| Broker[Broker]
+    Broker --> ConsumerGroup[Consumer Group]
+    ConsumerGroup --> Filter[Filter by color]
+    Filter --> Process[Process if match]
+    Filter --> Ignore[Ignore if not match]
+```  
+
+**Example: RocketMQ/Kafka**  
+```java
+// RocketMQ: Add color to message properties
+Message msg = new Message("TOPIC_A", "payload".getBytes());
+msg.putUserProperty("color", "BLUE"); // Attach color attribute
+producer.send(msg);
+
+// Kafka: Add color to headers
+ProducerRecord&lt;String, byte[]&gt; record = new ProducerRecord&lt;&gt;("TOPIC_A", null, "payload".getBytes());
+record.headers().add("color", "GREEN".getBytes()); // Attach color header
+kafkaProducer.send(record);
+```  
+
+Consumers use environment-specific groups (e.g., `_BLUE_consumer_group`) and process only matching messages.  
+
+
+#### 2. Topic Isolation  
+Route messages to environment-specific topics (e.g., `_BLUE_TOPIC_A`, `_GREEN_TOPIC_A`). Producers modify topics at runtime; consumers subscribe to their environment’s topic.  
+
+**Example: Dynamic Topic Routing**  
+```java
+public static String renameTopic(String topic) {
+    String color = System.getProperty("color", "");
+    if ("BLUE".equals(color) && !topic.startsWith("_BLUE_")) {
+        return "_BLUE_" + topic;
+    } else if ("GREEN".equals(color) && !topic.startsWith("_GREEN_")) {
+        return "_GREEN_" + topic;
+    }
+    return topic;
+}
+```  
+
+
+### Tradeoffs  
+- **Attribute-based**: Simple, but increases broker read traffic (consumers fetch all messages, then filter).  
+- **Topic-based**: Reduces traffic (consumers fetch only their topic), but requires topic management.  
+
+
+## Part 3: Java Multithreading Best Practices  
+
+Efficient thread management is critical for performance. Let’s tackle thread reuse, design patterns, and throttling.  
+
+
+### Thread Reuse with Thread Pools  
+Creating threads is expensive. Thread pools reuse threads via a *blocking queue + while loop* pattern:  
+
+```mermaid
+flowchart LR
+    TaskQueue[Task Queue]
+    Thread -->|Take task| TaskQueue
+    Thread -->|Run task| DoWork[Do Work]
+    SubmitTask[Submit Task] --> TaskQueue
+```  
+
+#### Best Practices for Thread Pools  
+- Avoid `Executors.newFixedThreadPool()` (unbounded queues cause OOM). Use `ThreadPoolExecutor` directly:  
+  ```java
+  ThreadPoolExecutor executor = new ThreadPoolExecutor(
+      5, 5, 0, TimeUnit.MILLISECONDS,
+      new LinkedBlockingQueue&lt;&gt;(100), // Bounded queue to prevent OOM
+      r -> new Thread(r, "custom-thread-" + new AtomicInteger().incrementAndGet())
+  );
+  ```  
+- Choose queues based on use case:  
+  - **User-facing requests** (e.g., file downloads): Use *bounded queues* to reject overload.  
+  - **Internal pipelines** (e.g., data sync): Use *unbounded queues + size limits* to throttle.  
+
+
+### Multithreading Design Patterns  
+
+
+#### 1. Future Pattern  
+Execute tasks asynchronously and retrieve results later. Use `ExecutorService` for simplicity:  
+
+```java
+ExecutorService executor = Executors.newFixedThreadPool(2);
+Future&lt;Object&gt; userResult = executor.submit(() -> callUserService()); // Async call
+Future&lt;Object&gt; orgResult = executor.submit(() -> callOrgService());   // Async call
+
+Object user = userResult.get(); // Blocks until task completes
+Object org = orgResult.get();
+processResults(user, org);
+```  
+
+For high-performance systems (e.g., RocketMQ), use `CountDownLatch` to avoid thread pools:  
+
+```java
+CountDownLatch latch = new CountDownLatch(1);
+new Thread(() -> {
+    processTask(); // Background task
+    latch.countDown(); // Signal completion
+}).start();
+latch.await(); // Wait for task to finish
+```  
+
+
+#### 2. Producer-Consumer Pattern  
+Decouple task generation (producers) and execution (consumers) with a blocking queue:  
+
+```java
+LinkedBlockingQueue&lt;Task&gt; queue = new LinkedBlockingQueue<>();
+
+// Producer: Generates tasks
+new Thread(() -> {
+    while (true) {
+        Task task = generateTask();
+        queue.put(task); // Blocks if queue is full
+    }
+}).start();
+
+// Consumer: Processes tasks
+new Thread(() -> {
+    while (true) {
+        Task task = queue.take(); // Blocks if queue is empty
+        processTask(task);
+    }
+}).start();
+```  
+
+
+### Throttling with Semaphores  
+Control concurrency using `Semaphore`. Wrap it to prevent over-release:  
+
+```java
+public class SafeSemaphore {
+    private final Semaphore semaphore;
+    private final AtomicBoolean released = new AtomicBoolean(false);
+
+    public SafeSemaphore(int permits) {
+        this.semaphore = new Semaphore(permits);
+    }
+
+    public boolean tryAcquire() {
+        return semaphore.tryAcquire();
+    }
+
+    public void release() {
+        if (released.compareAndSet(false, true)) {
+            semaphore.release(); // Ensure release happens only once
+        }
+    }
+}
+```  
+
+
+## Final Thoughts  
+
+Mastering distributed systems requires deep knowledge of microservices (Dubbo), messaging patterns (blue-green deployment), and multithreading (Java). Key takeaways:  
+- Dubbo’s modular design (registration, invocation, extensibility) simplifies microservices.  
+- Message broker blue-green deployment relies on attribute or topic isolation.  
+- Thread pools and design patterns (Future, Producer-Consumer) optimize concurrency.  
+
+For further learning, explore official docs for [Dubbo](https://dubbo.apache.org), [RocketMQ](https://rocketmq.apache.org), and Java’s [Concurrency Utilities](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/package-summary.html).

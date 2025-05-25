@@ -1,0 +1,149 @@
+---
+title: "Efficient Retrieval Techniques for State, Spatial, and Dynamic Data"
+date: "2025-05-25"
+tags: ["Bitmap", "Bloom Filter", "Geohash", "Binary Search Tree", "Skip List", "Retrieval Algorithm"]
+series: "20 Lectures on the Core of Retrieval Technology"
+categories: "algorithm"
+summary: "Explore three critical retrieval scenarios—state existence, spatial proximity, and dynamic data—with optimized techniques like Bitmap, Bloom Filter, Geohash, Binary Search Trees, and Skip Lists. Learn their trade-offs, implementations, and real-world applications."
+images:
+  [
+    "/static/images/banners/91.jpeg",
+  ]
+authors: ["default"]
+---
+
+Retrieval efficiency is the backbone of modern systems, whether verifying user ID existence, finding nearby services, or managing dynamically updated data. This article explores three pivotal retrieval scenarios and the optimized techniques to tackle them: **state retrieval** (Bitmap, Bloom Filter), **spatial retrieval** (Geohash, region-based indexing), and **non-linear structure retrieval** (Binary Search Trees, Skip Lists). Let’s dive into how these tools balance speed, space, and accuracy.  
+
+
+### 1. State Retrieval: Efficient Existence Checks with Bitmap & Bloom Filter  
+Imagine verifying if a user ID exists (e.g., during registration) or if a URL has been crawled. Naive approaches like linear scans are too slow—so we optimize with **time-space trade-offs**.  
+
+
+#### From Arrays to Bitmaps: Minimizing Space  
+For numeric IDs (e.g., user IDs), an array can track existence: index = ID, value = 1 (exists) or 0 (doesn’t). But `int32` arrays waste space—**a 100k-ID array uses 400KB**!  
+
+Enter **Bitmap**: Use 1 bit per ID. A `char` array (8 bits/element) reduces space by 8x; a true bit-level array (via bitwise ops) shrinks it by 32x.  
+
+To check a bit at position `id`:  
+1. Find the array index: `array_index = id // 8`  
+2. Find the bit position: `bit_pos = id % 8`  
+3. Check the bit: `(array[array_index] & (1 &lt;&lt; bit_pos)) != 0`  
+
+```mermaid
+flowchart LR
+    A[User ID] --&gt; B[array_index = ID // 8]
+    A --&gt; C[bit_pos = ID % 8]
+    B & C --> D[Check bit in array[array_index]]
+```  
+
+
+#### Bloom Filter: Trading Certainty for Efficiency  
+Bitmaps work for small ID ranges, but what if IDs are large (e.g., strings) or we need to compress the array? **Bloom Filter** uses *k* hash functions to map one object to *k* bits, reducing collision probability.  
+
+- **Insert**: Hash the object *k* times, set all *k* bits to 1.  
+- **Query**: If all *k* bits are 1 → *may exist* (false positives possible). If any bit is 0 → *definitely not*.  
+
+The optimal number of hash functions is `k = (m/n) * ln(2)` (where *m* = bit array length, *n* = number of objects).  
+
+```mermaid
+flowchart LR
+    A[Object] --> B[Hash 1] --> C[Set Bit 1]
+    A --> D[Hash 2] --> E[Set Bit 2]
+    A --> F[Hash k] --> G[Set Bit k]
+    H[Query Object] --> I[Check All k Bits]
+    I --> J[All 1s? May Exist&lt;br /&gt;Else: Not Exist]
+```  
+
+**Use Case**: Databases use Bloom Filters to avoid disk I/O for non-existent keys; crawlers use them to skip already-scraped URLs.  
+
+
+### 2. Spatial Retrieval: Finding "Nearby" with Geohash & Region Indexing  
+Apps like Uber (finding nearby drivers) or Yelp (nearby restaurants) rely on **spatial proximity**. Naive distance calculations for all users are too slow—so we partition space.  
+
+
+#### Non-Precise Proximity: Region-Based Indexing  
+Split 2D space (e.g., a city) into hierarchical regions using binary splits:  
+- Split horizontally (left/right) and vertically (top/bottom) repeatedly.  
+- Each region gets a binary code (e.g., `00`, `01`, `10`, `11` for 2 splits).  
+
+Use this code as a key in a sorted structure (e.g., skip list, as in Redis) to find all users in the same region.  
+
+```mermaid
+flowchart TB
+    A[2D Space] --> B[Split Horizontally]
+    A --> C[Split Vertically]
+    B --> D[Left (0)]
+    B --> E[Right (1)]
+    C --> F[Bottom (0)]
+    C --> G[Top (1)]
+    D & F --> H[Region 00]
+    D & G --> I[Region 01]
+    E & G --> J[Region 11]
+    E & F --> K[Region 10]
+```  
+
+
+#### Precise Proximity: Expand to Adjacent Regions  
+To avoid missing neighbors in adjacent regions, query the target region + all 8 surrounding regions. For a user at a region edge, this ensures nearby users in adjacent regions are included.  
+
+
+#### Geohash: Encoding Latitude/Longitude  
+Geohash converts (latitude, longitude) into a short string (e.g., `wx4g6y`):  
+1. Binary-split latitude and longitude ranges (e.g., latitude ∈ [-90,90], longitude ∈ [-180,180]).  
+2. Interleave the binary codes of latitude and longitude.  
+3. Encode the binary string into base32 (5 bits per character).  
+
+Longer Geohash strings = smaller regions. Redis, MySQL, and Elasticsearch use Geohash for location-based queries.  
+
+```mermaid
+flowchart LR
+    A[Lat, Lng] --> B[Binary Split Lat]
+    A --> C[Binary Split Lng]
+    B & C --> D[Interleave Bits]
+    D --> E[Base32 Encode]
+```  
+
+
+### 3. Non-Linear Retrieval: Binary Search Trees & Skip Lists for Dynamic Data  
+For frequently updated data (e.g., real-time leaderboards), arrays are inefficient (O(n) inserts). Linked lists allow fast inserts (O(1)) but slow lookups (O(n)). We need structures that combine **fast inserts and fast lookups**.  
+
+
+#### Binary Search Trees (BSTs)  
+A BST orders nodes so:  
+- Left subtree &lt; root  
+- Right subtree ≥ root  
+
+This lets us use binary search (O(log n) lookups), but *only if the tree is balanced*. Unbalanced BSTs (e.g., a skewed tree) degenerate into linked lists (O(n) lookups).  
+
+**Balanced BSTs** (AVL Trees, Red-Black Trees) add rules to keep left/right subtrees balanced. C++’s `std::set` uses Red-Black Trees.  
+
+```mermaid
+flowchart LR
+    A[Root] --&gt; B[Right] --> C[Right] --> D[Right] --> E[Right]
+```  
+
+
+#### Skip Lists: Simpler Balance with Randomization  
+Skip Lists add “skip pointers” to linked lists, allowing O(log n) lookups/inserts with less complexity than balanced BSTs.  
+
+- Each node has multiple “levels” of pointers (e.g., level 0 = next node, level 1 = skip 1 node, etc.).  
+- New nodes get random levels (via `RandomLevel()`), ensuring balance *probabilistically*.  
+
+Redis uses Skip Lists for sorted sets—they’re faster to implement and traverse than balanced BSTs.  
+
+```mermaid
+flowchart TB
+    A1[Node a1&lt;br /&gt;Levels: 3] -->|Level 2| A5[Node a5&lt;br /&gt;Levels: 2] -->|Level 2| A9[Node a9&lt;br /&gt;Levels: 1]
+    A1 -->|Level 1| A3[Node a3&lt;br /&gt;Levels: 2] -->|Level 1| A7[Node a7&lt;br /&gt;Levels: 1] -->|Level 1| A9
+    A1 -->|Level 0| A2[Node a2&lt;br /&gt;Levels: 1] -->|Level 0| A3 -->|Level 0| A4[Node a4&lt;br /&gt;Levels: 1] -->|Level 0| A5 -->|Level 0| A6[Node a6&lt;br /&gt;Levels: 1] -->|Level 0| A7 -->|Level 0| A8[Node a8&lt;br /&gt;Levels: 1] -->|Level 0| A9
+```  
+
+
+### Key Takeaways  
+- **State Retrieval**: Use Bitmap for small, numeric ID ranges; Bloom Filter for large/string IDs (accept false positives).  
+- **Spatial Retrieval**: Geohash + region indexing balances precision and speed for proximity queries.  
+- **Dynamic Data**: Skip Lists offer simpler O(log n) operations than balanced BSTs, ideal for systems like Redis.  
+
+Each technique balances time, space, and accuracy—choose based on your use case’s constraints.  
+
+Stay tuned for more deep dives into retrieval technology!

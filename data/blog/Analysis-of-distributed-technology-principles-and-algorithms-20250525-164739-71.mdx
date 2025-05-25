@@ -1,0 +1,220 @@
+---
+title: "Core Distributed Systems Technologies: AI, Resource Scheduling, and Computation Patterns"
+date: "2025-05-25"
+tags: ["Distributed Systems", "AI", "Resource Scheduling", "Mesos", "Computation Patterns"]
+series: "Analysis of distributed technology principles and algorithms"
+categories: "backend"
+summary: "This article explores key distributed systems concepts, including leveraging distributed computing for AI tasks, Mesos-based two-level resource scheduling, node liveness detection strategies, and distinguishing batch/offline vs. real-time/stream computation patterns."
+images:
+  [
+    '/static/images/banners/46.jpeg',
+  ]
+authors: ['default']
+---
+
+# Core Distributed Systems Technologies: AI, Resource Scheduling, and Computation Patterns  
+
+Distributed systems lie at the heart of modern computing, enabling scalable solutions for AI, big data, and cloud-native applications. This post dives into three critical areas: how distributed computing powers AI, efficient resource scheduling with two-level architectures, node liveness detection, and clarifying key computation patterns.  
+
+
+## Part 1: Distributed Computing in AI: Solving the "Compute Power" Challenge  
+
+Artificial intelligence relies on three pillars: **data**, **models (algorithms)**, and **compute power**. While data defines the problem space and models provide methodological guidance, compute power determines how quickly we can process data and train models. Distributed systems are the key to scaling compute power for AI workloads.  
+
+
+### Data Processing: Preparing High-Quality Inputs  
+Data preprocessing (or *data processing*) is the foundation of effective AI. It cleans, integrates, and transforms raw data into a format suitable for model training. Key steps include:  
+- **Data Statistics**: Calculating metrics like min/max, mean, and variance.  
+- **Data Integration**: Combining data from multiple sources (files, databases, APIs).  
+- **Data Cleaning**: Fixing missing values or noisy data (e.g., using averages).  
+- **Data Reduction**: Removing redundant features via techniques like PCA.  
+- **Data Transformation**: Normalizing or discretizing data for model compatibility.  
+
+For small datasets, a single machine suffices. But for large-scale data (e.g., petabytes of user behavior logs), *distributed data processing* becomes essential. Frameworks like **MapReduce**, **Spark**, and storage systems like **HDFS** or **HBase** parallelize these tasks across clusters.  
+
+
+### Distributed Model Training: Scaling Beyond Single Machines  
+Model training involves finding patterns in data to make predictions. As models grow (e.g., billion-parameter LLMs) and datasets expand (e.g., ImageNet, massive speech corpora), single machines hit storage and compute limits. Distributed training solves this by pooling resources across clusters.  
+
+#### Why Distributed Training?  
+- A single GPU might take **weeks** to train an ImageNet model. With 2048 GPUs, this drops to **minutes** (per recent research).  
+- Frameworks like TensorFlow’s distributed mode shrink training time from weeks to hours.  
+
+
+#### Three Distributed Training Paradigms  
+Distributed training splits work across nodes. We’ll focus on three strategies:  
+
+##### 1. Data Parallelism  
+- **Goal**: Handle large datasets by splitting data across nodes.  
+- **How it works**: Each node runs the full model but trains on a data subset. Nodes sync model parameters (e.g., averaging weights) to build a global model.  
+
+```mermaid
+flowchart LR
+    A[Split Large Dataset] --> B[Each Node Runs Full Model]
+    B --> C[Train Sub-Model with Subset]
+    C --> D[Sync Parameters Across Nodes]
+    D --> E[Aggregate to Global Model]
+```  
+
+Key challenges: Efficient data partitioning and node-to-node communication (covered in deep dives on "Distributed Communication").  
+
+
+##### 2. Model Parallelism  
+- **Goal**: Train large models that don’t fit on one machine.  
+- **How it works**: Split the model into sub-models, each running on a node. Nodes share intermediate results (e.g., a layer’s output becomes another layer’s input).  
+
+```mermaid
+flowchart LR
+    A[Split Large Model into Sub-Models] --> B[Each Node Runs Partial Model]
+    B --> C[Compute Intermediate Results]
+    C --> D[Share Intermediate Data Between Nodes]
+    D --> E[Combine Sub-Models into Full Model]
+```  
+
+This uses *divide-and-conquer* with patterns like pipelines or MapReduce for task splitting.  
+
+
+##### 3. Hybrid Parallelism  
+- **Goal**: Handle both large datasets *and* large models.  
+- **How it works**: Combine data and model parallelism. For example, split a model across GPUs in a node *and* split data across nodes.  
+
+```mermaid
+flowchart LR
+    A[Split Model to GPUs in Nodes] --> B[Split Dataset to Nodes]
+    B --> C[Train Sub-Model with Subset on GPU]
+    C --> D[Sync Parameters Within Node]
+    D --> E[Sync Parameters Across Nodes]
+    E --> F[Form Global Model]
+```  
+
+
+## Part 2: Two-Level Scheduling with Mesos  
+
+Monolithic schedulers (single server managing all resources/tasks) hit bottlenecks: they struggle to scale and support diverse task types (e.g., batch vs. stream processing). *Two-level scheduling* splits resource management and task scheduling into separate layers.  
+
+
+### How Two-Level Scheduling Works  
+- **Level 1 (Resource Scheduler)**: Manages cluster resources (CPU, memory) and allocates them to frameworks.  
+- **Level 2 (Framework Scheduler)**: Each application framework (e.g., Hadoop, Spark) schedules its own tasks on the allocated resources.  
+
+Apache Mesos is a prime example. Let’s break down its architecture:  
+
+```mermaid
+flowchart TB
+    M[Mesos Master&lt;br /&gt;Resource Management] --> S[Mesos Slave&lt;br /&gt;Report Resource]
+    M --> F[Framework&lt;br /&gt;Scheduler + Executor]
+    S --> M
+    M -->|Resource Offer| F
+    F -->|Task Assignment| M
+    M -->|Task Execution| S
+```  
+
+- **Mesos Master**: Collects resource info from slaves and sends *Resource Offers* to registered frameworks.  
+- **Mesos Slaves**: Run tasks and report resource usage.  
+- **Frameworks**: Register with Mesos, accept Resource Offers, and schedule tasks (e.g., Hadoop for batch, Spark for analytics).  
+
+
+### Resource Allocation Algorithms  
+Mesos uses algorithms to fairly distribute resources across frameworks. Two key approaches:  
+
+#### 1. Max-Min Fairness (MMF)  
+- **Goal**: Fairly allocate resources so the smallest allocations are maximized.  
+- **How it works**:  
+  - Sort users by resource demand (ascending).  
+  - Allocate resources equally, ensuring no user gets more than they need.  
+  - Repeat until resources are exhausted or all demands are met.  
+
+*Example*: With 100 units of resource and users needing [35, 10, 25, 45], MMF allocates [10, 25, 32.5, 32.5] (prioritizing smaller demands first).  
+
+
+#### 2. Dominant Resource Fairness (DRF)  
+- **Goal**: Fairly allocate *multiple resource types* (CPU, memory) by focusing on a framework’s "dominant resource" (the resource it uses most).  
+- **How it works**:  
+  - For each framework, calculate the share of its dominant resource used.  
+  - Allocate resources to minimize inequality in dominant resource shares.  
+
+*Example*: A memory-intensive framework and a CPU-intensive framework. DRF balances their dominant resource usage (e.g., 2/3 of memory for one, 2/3 of CPU for the other).  
+
+
+### Isolation with Containers  
+To prevent interference between tasks on the same node, Mesos uses *containers* (e.g., Linux cgroups, Docker). Containers isolate processes, filesystems, and networks, ensuring tasks run in isolated environments.  
+
+
+## Part 3: Node Liveness Detection in Distributed Systems  
+
+In distributed clusters, detecting if a node is alive (or has failed) is critical. Let’s explore strategies for *centralized* and *decentralized* architectures.  
+
+
+### Centralized Architectures (e.g., Mesos Master-Slave)  
+- **TCP Long Connections**: Detect if a slave process crashes (TCP detects broken sockets).  
+- **Heartbeats**: Detect if a slave’s *server* crashes (master sends periodic heartbeats; if no response after a timeout, mark the node as dead).  
+
+```mermaid
+flowchart TB
+    Ma[Master] -->|TCP Long Connection| S1[Slave 1]
+    Ma -->|Heartbeat| S1
+    Ma -->|TCP Long Connection| S2[Slave 2]
+    Ma -->|Heartbeat| S2
+    S1 -->|Response| Ma
+    S2 -->|Response| Ma
+```  
+
+Timeout thresholds (e.g., 3 missed heartbeats) reduce false positives from network blips.  
+
+
+### Decentralized Architectures (Peer-to-Peer)  
+In peer-to-peer systems (no central master), each node monitors a subset of others to avoid network storms. Take **Akka Cluster** as an example:  
+
+1. Nodes form a *hash ring* based on IDs.  
+2. Each node monitors `b` neighbors (default: 5 for clusters >6 nodes).  
+3. Heartbeat timeouts trigger *Gossip Protocol* to propagate failure info.  
+
+```mermaid
+flowchart LR
+    N1[Node 1] -->|Monitor N2, N3| N2[Node 2]
+    N1 -->|Monitor N2, N3| N3[Node 3]
+    N2 -->|Monitor N3, N4| N3
+    N2 -->|Monitor N3, N4| N4[Node 4]
+    N3 -->|Monitor N4, N5| N4
+    N3 -->|Monitor N4, N5| N5[Node 5]
+    N4 -->|Monitor N5, N1| N5
+    N4 -->|Monitor N5, N1| N1
+    N5 -->|Monitor N1, N2| N1
+    N5 -->|Monitor N1, N2| N2
+    N1 -->|Gossip Protocol| N2
+    N2 -->|Gossip Protocol| N3
+    N3 -->|Gossip Protocol| N4
+    N4 -->|Gossip Protocol| N5
+    N5 -->|Gossip Protocol| N1
+```  
+
+
+### The "Split Brain" Problem  
+Network partitions can cause *split brain*: two nodes both think they’re the leader (e.g., in active-passive setups). Heartbeat failures due to network issues make both nodes assume the other is dead, leading to dual leaders. Mitigations include quorum-based voting or delayed leader elections.  
+
+
+## Part 4: Clarifying Computation Patterns: Batch, Offline, Real-Time, Stream  
+
+These terms are often confused. Let’s disambiguate by *latency sensitivity* and *processing approach*:  
+
+| Computation Type | Latency Sensitivity | Data Handling         | Typical Use Cases          | Example Frameworks       |
+|------------------|---------------------|-----------------------|----------------------------|--------------------------|
+| Offline          | Low                 | Batch Storage         | Big Data Analysis          | Hadoop, Spark (Batch)    |
+| Batch            | Low                 | Partitioned Processing| Large-Scale Data Transformation | MapReduce             |
+| Real-Time        | High                | Immediate Processing  | Flash Sales, Alerts        | Storm, Flink (Real-Time) |
+| Stream           | High                | Continuous Ingestion  | Real-Time Analytics        | Kafka Streams, Flink (Stream) |  
+
+
+- **Offline ≠ Batch**: Offline refers to *timing* (not real-time), while batch refers to *processing method* (split data into chunks).  
+- **Real-Time ≠ Stream**: Real-Time refers to *latency* (fast results), while Stream refers to *data flow* (continuous processing).  
+
+
+## Conclusion  
+
+Distributed systems empower modern tech stacks, from AI’s compute-hungry workloads to scalable resource scheduling and real-time data processing. Key takeaways:  
+- Distributed computing is indispensable for scaling AI’s data processing and model training.  
+- Two-level scheduling (e.g., Mesos) balances resource efficiency and multi-framework support.  
+- Node liveness detection requires hybrid strategies (TCP + heartbeats for centralized; gossip + hash rings for decentralized).  
+- Computation patterns differ in latency sensitivity and processing approach—knowing these avoids architectural mistakes.  
+
+As you build distributed systems, keep these concepts in mind to design robust, scalable solutions.

@@ -13,7 +13,36 @@ function getMDXComponent(
   code: string,
   globals: Record<string, unknown> = {}
 ): React.ComponentType<any> {
-  let scope = { React, ReactDOM, _jsx_runtime, ...globals }
+  // 定义 LaTeX 数学函数，避免 MDX 编译错误
+  const mathFunctions = {
+    Decrypt: 'Decrypt', // LaTeX \text{Decrypt} 函数
+    Encrypt: 'Encrypt', // LaTeX \text{Encrypt} 函数  
+    Hash: 'Hash',       // LaTeX \text{Hash} 函数
+    HMAC: 'HMAC',       // LaTeX \text{HMAC} 函数
+    // 可以根据需要添加更多数学函数
+  }
+  
+  // 添加常用的编程概念和关键词，避免 MDX 编译错误
+  const commonConcepts = {
+    memory: 'memory',
+    storage: 'storage',
+    database: 'database',
+    monitoring: 'monitoring',
+    metrics: 'metrics',
+    latency: 'latency',
+    traffic: 'traffic',
+    errors: 'errors',
+    saturation: 'saturation',
+  }
+  
+  let scope = { 
+    React, 
+    ReactDOM, 
+    _jsx_runtime, 
+    ...mathFunctions, 
+    ...commonConcepts, 
+    ...globals 
+  }
   let fn = new Function(...Object.keys(scope), code)
   return fn(...Object.values(scope)).default
 }

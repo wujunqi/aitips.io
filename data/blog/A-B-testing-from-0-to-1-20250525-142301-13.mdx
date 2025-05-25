@@ -1,0 +1,111 @@
+---
+title: "Mastering A/B Testing: Limitations, Pitfalls, and Experimental Unit Strategies"
+date: "2025-05-25"
+tags: ["A/B Testing", "Causal Inference", "Data Science", "Product Analytics"]
+series: "A/B Testing Mastery"
+categories: "product"
+summary: "Explore when A/B testing falls short, alternative methods like Propensity Score Matching, common pitfalls, and how to select experimental units for reliable results."
+images:
+  [
+    "/static/images/banners/50.jpeg",
+  ]
+authors: ["default"]
+---
+
+A/B testing is a cornerstone of data-driven product development, enabling teams to validate hypotheses and drive growth. However, it’s not a one-size-fits-all solution. This guide dives into scenarios where A/B testing isn’t feasible, alternative methodologies, critical pitfalls to avoid, and best practices for choosing experimental units—empowering you to make informed decisions in complex product environments.  
+
+
+### When A/B Testing Isn’t Feasible  
+A/B testing relies on controlled experiments, but three key scenarios demand alternative approaches:  
+
+#### 1. Uncontrollable User-Choice Variables  
+A/B testing requires controlling variables, but **user autonomy** often thwarts this. For example, studying how users behave after switching from Spotify to Apple Music—you can’t force users to switch (nor should you, as incentives introduce bias). Even if you offer discounts, only responsive users switch, skewing results.  
+
+#### 2. High-Profile Launches or Brand Changes  
+Major initiatives (e.g., Apple’s iPhone launch, rebranding a logo) can’t use A/B testing. These efforts aim for universal visibility; segmenting users would confuse audiences and dilute brand identity.  
+
+#### 3. Insufficient Traffic  
+A/B testing needs statistical power, so low-traffic products struggle to reach required sample sizes (rare in big tech but common for early-stage startups).  
+
+
+### Alternatives to A/B Testing  
+When A/B testing isn’t an option, use *observational causal inference* or *user research*:  
+
+#### Propensity Score Matching (PSM)  
+PSM simulates controlled experiments using historical data. Let’s walk through a **music streaming subscription case**:  
+
+- **Business Problem**: A music app offers *Individual ($10/month)* and *Family ($20/month, 5 users)* plans. Data shows Family subscribers have higher retention—but is this due to the plan, or pre-existing user differences?  
+- **PSM Workflow**:  
+
+```mermaid
+flowchart LR
+    A[Select Historical Individual Trial Users] --> B[Identify Upgraders vs Non-Upgraders]
+    B --> C[Match Users on Demographics/Behavior]
+    C --> D[Compare Retention Post-Matching]
+```  
+
+Post-PSM, retention lift dropped from 28% (unadjusted) to 13% (adjusted)—proving the plan itself drives retention.  
+
+
+#### User Research Methods  
+For pre-launch validation or untestable changes, direct user feedback works:  
+
+- **Deep UX Research**: Eye-tracking (to map navigation) or diary studies (users log interactions).  
+- **Focus Groups**: Moderated discussions with 6–12 users to surface qualitative insights.  
+- **Surveys**: Scalable quantitative feedback (e.g., “How would you rate the new feature?”).  
+
+Tradeoff: *Depth ↓ as sample size ↑* (surveys = broad but shallow; UX research = narrow but deep).  
+
+
+### Critical Pitfalls in A/B Testing  
+Even when feasible, A/B testing has hidden traps:  
+
+#### 1. Multiple Testing Problem  
+Testing *n* hypotheses inflates the *false positive rate* (Type I error). For example, testing 20 variants with α=5% leads to a 64% chance of at least one false positive (Family-Wise Error Rate, FWER).  
+
+**Solutions**:  
+- *Bonferroni Correction*: α’ = α/n (conservative, good for small *n*).  
+- *Benjamini-Hochberg (BH) Procedure*: Adjust p-values to control False Discovery Rate (FDR, better for large *n*).  
+
+Use Python’s `statsmodels.stats.multitest.multipletests` to automate:  
+```python
+from statsmodels.stats.multitest import multipletests
+p_values = [0.04, 0.03, 0.01]  # Example p-values from multiple tests
+rejected, adjusted_p, _, _ = multipletests(p_values, method='fdr_bh')
+print(adjusted_p)  # Adjusted p-values for FDR control
+```  
+
+
+#### 2. Learning Effect  
+Users adapt to changes, distorting short-term metrics:  
+- *Novelty Effect*: Users over-engage with new UI (e.g., bright red buttons boost clicks temporarily).  
+- *Change Aversion*: Users struggle with new workflows (e.g., moved “Add to Cart” button hurts conversions).  
+
+**Detection**:  
+- Track metrics *over time*: Novelty shows a spike then decline; aversion shows a dip then recovery.  
+- Compare *new users* (no prior experience) vs. returning users.  
+
+
+### Choosing Experimental Units  
+The “unit” (user, visit, page) defines how you split traffic. Choose wisely:  
+
+#### Unit Types  
+- **User-Level**: Split by user ID (most accurate, ensures consistent experience).  
+- **Visit-Level**: Split by sessions (30 mins of inactivity = end of visit). Risk: Same user in both groups.  
+- **Page-Level**: Split by pageviews. Risk: Same user sees both variants.  
+
+
+#### Case Study: Video App “Offline Download” Feature  
+A video app tested offline downloads with *visit-level* splitting. Results: Retention dropped—users saw the feature one day, not the next, causing frustration.  
+
+**Fix**: Use *user-level* splitting for visible changes (ensures consistent experience).  
+
+
+#### Three Guiding Principles  
+1. **User Experience Consistency**: For visible changes (e.g., UI), use user-level units.  
+2. **Metric-Unit Alignment**: Match experimental unit to metric (e.g., “user retention” → user-level unit).  
+3. **Maximize Sample Size**: Use finer-grained units (visit/page) *only* for invisible changes (e.g., algorithm tweaks) and when metrics align.  
+
+
+### Conclusion  
+A/B testing is powerful but not universal. Master its limitations, leverage PSM/user research when stuck, avoid pitfalls like multiple testing/learning effects, and choose units strategically. By blending experimental rigor with practical flexibility, you’ll turn data into actionable growth—whether optimizing a feature, launching a product, or refining an algorithm.

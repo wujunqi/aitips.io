@@ -1,0 +1,280 @@
+---
+title: "Code Smells & Clean Practices: Lessons from Real-World Scenarios"
+date: "2024-09-25"
+tags: ["code-smells", "refactoring", "software-design", "java"]
+series: "Practical Clean Code"
+categories: "backend"
+summary: "Learn how to identify and resolve common code smells—like excessive interfaces, overused static, and god classes—through real-world examples. Discover refactoring techniques for maintainable systems."
+images:
+  [
+    "/static/images/banners/86.jpeg",
+  ]
+authors: ["default"]
+---
+
+# Code Smells & Clean Practices: Lessons from Real-World Scenarios  
+
+Writing code is easy; writing **maintainable** code is hard. As requirements evolve, even the cleanest codebases can accumulate "code smells"—subtle design flaws that make systems brittle, hard to understand, or expensive to change. In this post, we’ll explore three critical scenarios (new feature development, code reviews, and class design) to learn how to detect and fix these smells.  
+
+
+## Part 1: Evolving Systems with Caution (New Features)  
+
+When new requirements arrive, two high-risk areas emerge: **interface changes** and **entity modifications**. Let’s dissect real-world examples.  
+
+
+### Case 1: Avoid Unnecessary Interfaces (Review Rejection Feature)  
+
+Imagine a content platform where chapters go through editorial review. The system already has `approve()` and `reject()` APIs for review status:  
+
+```java
+// Existing API endpoints
+PUT /chapter/{chapterId}/review  // Approve
+DELETE /chapter/{chapterId}/review  // Reject
+
+// Corresponding service
+class ChapterService {
+  public void approve(ChapterId chapterId) { ... }
+  public void reject(ChapterId chapterId) { ... }
+}
+
+// Domain model
+class Chapter {
+  private Status status = Status.PENDING;
+
+  public void approve() {
+    this.status = Status.APPROVED;
+  }
+
+  public void reject() {
+    this.status = Status.REJECTED;
+  }
+}
+```  
+
+A new requirement: *Reject an already-approved chapter* (e.g., due to updated guidelines). The knee-jerk reaction? Add a new `rejectApproved()` interface. But **every new interface increases surface area**—clients might depend on it unexpectedly, creating technical debt.  
+
+Instead, *reuse existing abstractions*:  
+- Rejection of a pending chapter and an approved chapter both trigger author edits. The only difference is the **starting state**.  
+- Modify `reject()` to handle both states internally:  
+
+```java
+class Chapter {
+  private Status status = Status.PENDING;
+
+  public void reject() {
+    if (status == Status.PENDING) {
+      this.status = Status.REJECTED;
+    } else if (status == Status.APPROVED) {
+      this.status = Status.REJECTED_AFTER_APPROVAL; // Or unify with REJECTED if possible!
+    }
+  }
+}
+```  
+
+Key takeaway: *Treat interfaces as precious resources*. Reuse when behavior overlaps, even if states differ.  
+
+
+### Case 2: Protect Core Entities (Scheduled Submission Feature)  
+
+Authors want to schedule chapter submissions (e.g., for daily posting streaks). The naive approach: add a `scheduleTime` field to the `Chapter` class. But `Chapter` is a **core domain entity**—modifying it casually risks destabilizing the system.  
+
+Why? `Chapter` represents the *content*; scheduling is a *temporary, scenario-specific concern*. Instead, **decouple cross-cutting concerns** with a new model:  
+
+```java
+// New model for scheduling (decoupled from Chapter)
+class ChapterSchedule {
+  private ChapterId chapterId;
+  private ZonedDateTime scheduleTime;
+}
+```  
+
+Later, we realize `Chapter` needs a `submittedAt` field (to track *actual* submission time, distinct from creation/modification). Unlike `scheduleTime`, `submittedAt` is a **core attribute of chapter lifecycle**—so adding it to `Chapter` is justified.  
+
+Key takeaway: *Entities should evolve only for core domain reasons*. Offload transient concerns to dedicated models.  
+
+
+```mermaid
+flowchart LR
+    A[New Requirement] --> B{Add Interface?}
+    B -->|No: Reuse Existing| C[Modify Logic Internally]
+    B -->|Yes: Must Expose New Capability| D[Add Interface (With Caution)]
+    A --> E{Modify Entity?}
+    E -->|No: Decouple with New Model| F[Create Dedicated Class]
+    E -->|Yes: Core Domain Change| G[Update Entity]
+```  
+
+
+## Part 2: Code Review Red Flags  
+
+Code reviews reveal subtle smells. Let’s analyze common issues from real-world projects.  
+
+
+### Naming Nightmares  
+
+Poor naming creates confusion:  
+- **Abbreviations gone wrong**: `ProcessTxtServiceImpl` (What’s `Txt`? Ambiguity kills clarity).  
+- **Unclear interfaces**: `ProcessItemservice` (Misspelled + vague name). Rename to `ItemService` (specific, action-focused).  
+- **Legacy suffixes**: `Impl`/`I` prefixes (e.g., `ItemServiceImpl`, `IItemService`) are relics of outdated practices. Use descriptive names like `DatabaseItemService` or `InMemoryItemService`.  
+
+
+### Static & Singleton Overuse  
+
+Static code bypasses object-oriented principles, making testing and reuse hard. Example:  
+
+```java
+// Anti-pattern: Static ThreadLocal for user context
+public class UserContext {
+  private static ThreadLocal&lt;Integer&gt; USERID = new ThreadLocal&lt;&gt;();
+
+  public static String getUserID() { return String.valueOf(USERID.get()); }
+  public static void setUserID(Integer userID) { USERID.set(userID); }
+}
+
+// Usage in another class
+public class UserAccounts {
+  public void loginOut() {
+    UserContext.setUserID(null); // Tightly coupled to static state
+  }
+}
+```  
+
+**Refactoring Steps**:  
+1. Replace static methods with instance methods.  
+2. Inject `UserContext` as a dependency (via constructor or DI framework).  
+
+```java
+// Refactored: Injectable UserContext
+public class UserContext {
+  private ThreadLocal&lt;Integer&gt; userID = new ThreadLocal&lt;&gt;();
+
+  public String getUserID() { return String.valueOf(userID.get()); }
+  public void setUserID(Integer userID) { this.userID.set(userID); }
+}
+
+// Dependent class with dependency injection
+public class UserAccounts {
+  private final UserContext context;
+
+  public UserAccounts(UserContext context) {
+    this.context = context;
+  }
+
+  public void loginOut() {
+    context.setUserID(null);
+  }
+}
+```  
+
+Singleton follows similar logic: avoid enforcing a single instance (let composition/DI manage that).  
+
+
+### README: Your Project’s First Impression  
+
+Great code needs great documentation. Common README mistakes:  
+- *Too little*: Only build instructions, no context.  
+- *Too much*: Personal notes instead of project goals.  
+
+A good README answers: *What is this? Why does it exist? How do I use it?* Study popular OSS repos (e.g., React, Spring Boot) for structure.  
+
+
+## Part 3: Taming “God Classes”  
+
+A “God Class” does too much—hundreds of lines, dozens of fields/methods. Let’s fix this.  
+
+
+### Why God Classes Exist  
+
+Two root causes:  
+1. **Unclear Responsibilities**: A single class handles multiple roles (e.g., `User` containing author, editor, and general user data).  
+2. **Ungrouped Fields**: Related data isn’t encapsulated (e.g., `User` mixes contact info, personal info, and role-specific data).  
+
+
+### Refactoring Example: The Bloated User Class  
+
+Original (anti-pattern):  
+```java
+public class User {
+  private long userId;
+  private String name;
+  private String nickname;
+  private String email;
+  private String phoneNumber;
+  private AuthorType authorType;
+  private ReviewStatus authorReviewStatus;
+  private EditorType editorType;
+  // ... dozens more fields
+}
+```  
+
+**Step 1: Split by Responsibility**  
+Separate user roles into dedicated classes:  
+
+```java
+// General user info
+public class User {
+  private long userId;
+  private String name;
+  private String nickname;
+  private Contact contact; // Encapsulate contact details
+}
+
+// Author-specific data
+public class Author {
+  private long userId;
+  private AuthorType type;
+  private ReviewStatus reviewStatus;
+}
+
+// Editor-specific data
+public class Editor {
+  private long userId;
+  private EditorType type;
+}
+
+// Encapsulate contact info
+public class Contact {
+  private String email;
+  private String phoneNumber;
+}
+```  
+
+**Step 2: Leverage Language Features**  
+Use packages/namespaces to organize small classes (e.g., `com.example.user.core.User`, `com.example.user.roles.Author`).  
+
+
+```mermaid
+classDiagram
+    class User {
+        + long userId
+        + String name
+        + String nickname
+        + Contact contact
+    }
+    class Contact {
+        + String email
+        + String phoneNumber
+    }
+    class Author {
+        + long userId
+        + AuthorType type
+        + ReviewStatus reviewStatus
+    }
+    class Editor {
+        + long userId
+        + EditorType type
+    }
+    User "1" *-- "1" Contact : has
+    Author -- User : references
+    Editor -- User : references
+```  
+
+
+## Final Takeaways  
+
+From new features to code reviews to class design, the theme is **caution and design discipline**:  
+- **Interfaces**: Expose as few as possible; reuse before adding.  
+- **Entities**: Protect core models; offload transient concerns.  
+- **Code Reviews**: Fix naming, avoid static/Singleton, and write great docs.  
+- **God Classes**: Split by responsibility, group related fields, and use language features to organize.  
+
+Remember: Clean code isn’t born—it’s refined through constant vigilance and small, safe refactorings. Start with these lessons, and your codebase will thank you.

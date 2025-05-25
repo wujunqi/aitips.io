@@ -1,0 +1,195 @@
+---
+title: "Continuous Delivery Tech Stack: Container Images, Mock/Replay Testing, and Immutable Infrastructure"
+date: "2025-05-25"
+tags: ["Continuous Delivery", "Docker", "Testing", "Infrastructure"]
+series: "Continuous delivery of 36 lectures"
+categories: "devops"
+summary: "Explore key technologies for modern continuous delivery: container image building, mock/replay for automated regression testing, and immutable infrastructure. Learn how these components streamline CI/CD pipelines, ensure consistency, and improve reliability."
+images: ["/static/images/banners/37.jpeg"]
+authors: ["default"]
+---
+
+Continuous Delivery (CD) has revolutionized how teams ship software, but modern CD demands more than just code pipelines. Three critical technologies—**container images** (the new deployment artifact), **mock/replay testing** (for reliable automation), and **immutable infrastructure** (for environment consistency)—form the backbone of efficient, scalable CD workflows. Let’s break down how each works and why they matter.  
+
+
+## 1. Container Images: The New Artifact in Continuous Delivery  
+Gone are the days of shipping code packages alone. Today, **container images** are the de facto artifact for CD, packaging applications with their entire runtime environment. Let’s unpack what they are and how to build them effectively.  
+
+
+### What is a Container Image?  
+Think of a virtual machine (VM) image—like those used with VirtualBox or VMware—except lighter. A container image is a **read-only, layered filesystem** (via UnionFS) that includes everything an app needs to run: code, libraries, and dependencies. Unlike VMs (which clone entire OSes), containers share the host OS, so multiple containers from the same image only duplicate *differences* (via a writable "container layer"), saving space.  
+
+```mermaid
+flowchart LR
+    A[Base Image Layers&lt;br /&gt;(Read-Only)] --> B[Container Layer&lt;br /&gt;(Read-Write)]
+    B --> C[Running Container&lt;br /&gt;(Modifications here)]
+    A --> D[New Image&lt;br /&gt;(Layers stacked)]
+```  
+
+
+### Dockerfile: Define Images as Code  
+To create images, we use `Dockerfile`—a text file with instructions to assemble layers. For example, to add Vim to an Ubuntu image:  
+
+```dockerfile
+FROM ubuntu  # Inherit from the Ubuntu base image
+RUN apt-get install vim -y  # Install Vim using the apt package manager
+```  
+
+Key benefits of Dockerfiles:  
+- **Infrastructure as Code**: Track image changes in Git for versioned, reproducible environments.  
+- **Layered Builds**: Each instruction creates a layer, so updates only rebuild changed layers (speeding up builds).  
+
+
+### Optimizing Image Builds  
+Bloated images slow down deployments. Optimize with these strategies:  
+
+1. **Choose the Right Base Image**: Use minimal bases (e.g., `alpine` instead of full Ubuntu) for apps that don’t need a full OS.  
+2. **Minimize Layers**: Combine commands in `RUN` to reduce layers. For example, avoid:  
+   ```dockerfile
+   RUN apt-get install vim -y
+   RUN apt-get remove vim -y  # This adds a layer but doesn’t reduce size!
+   ```  
+   Instead, merge and clean up:  
+   ```dockerfile
+   RUN apt-get install vim -y && apt-get remove vim -y && rm -rf /var/lib/apt/lists/*
+   ```  
+3. **Leverage Caching**: Docker caches layers by default. Modify later instructions (like `ADD` for code) last—so earlier layers (e.g., dependency installs) reuse cached results.  
+
+
+### Containerized Build Environments: DooD vs DinD  
+To build images *inside* containers (for consistency), use two approaches:  
+
+- **Docker Out Of Docker (DooD)**: Mount the host’s `docker.sock` into a build container. The container’s Docker client talks to the host’s Docker daemon.  
+- **Docker In Docker (DinD)**: Run a full Docker daemon *inside* the build container (requires `--privileged`). The daemon is isolated from the host.  
+
+```mermaid
+flowchart TB
+    subgraph DooD
+        A[Host Docker Daemon&lt;br /&gt;/var/run/docker.sock] --> B[Build Container&lt;br /&gt;mounts /var/run/docker.sock]
+        B --> C[Docker Client in Container&lt;br /&gt;communicates with Host Daemon]
+    end
+    subgraph DinD
+        D[Privileged Container&lt;br /&gt;runs Docker Daemon] --> E[Build Tools in Container&lt;br /&gt;communicate with Internal Daemon]
+    end
+```  
+
+DooD is simpler but risks host daemon stability; DinD is isolated but loses cache between restarts.  
+
+
+## 2. Conquering Automated Regression Testing with Mock & Replay  
+Automated regression testing is critical for CD, but three challenges stand in the way:  
+
+- **Test Data**: Ensuring consistent initial state (or cleaning up after tests).  
+- **Distributed Dependencies**: Testing services that rely on other services (hard to replicate in isolation).  
+- **Realistic Scenarios**: Simulating user behavior as accurately as production.  
+
+Enter **Mock** and **Replay**—two techniques to tackle these head-ons.  
+
+
+### Mock: Isolate Dependencies  
+A *mock* simulates a dependency (e.g., a database, API, or service) so tests run without real external systems.  
+
+#### Object/Class-Level Mocks (e.g., Mockito)  
+For unit tests, mock objects to avoid real database calls. Example in Java:  
+
+```java
+// Mock a data access object
+UserDao userDao = Mockito.mock(UserDao.class);
+Mockito.when(userDao.findById(1L)).thenReturn(new User("Alice"));  // Predefine mock response for findById(1L)
+```  
+
+#### Microservice-Level Mocks (e.g., Mock Server)  
+For integration tests, mock entire services. Tools like Mock Server intercept requests and return predefined responses:  
+
+```mermaid
+flowchart LR
+    A[Test Service] --> B[Mock Server&lt;br /&gt;Intercepts Request]
+    B --> C{Request Matches Mock?}
+    C -->|Yes| D[Return Predefined Response]
+    C -->|No| E[Forward to Real Service]
+```  
+
+Large enterprises often use centralized mock services: all requests route through a proxy, which returns cached responses (or forwards to real services if no mock exists).  
+
+
+### Replay: Replicate Real User Behavior  
+To simulate *actual* user actions, **record production requests** and *replay* them in testing.  
+
+1. **Record Production Traffic**:  
+   - Use a proxy (e.g., a dedicated server or load balancer) to sample and store real user requests (avoid recording all traffic to save resources).  
+   - Example: A ride-hailing app might sample 1% of requests to replay in staging.  
+
+2. **Replay with Control**:  
+   - Replay requests as-is for accuracy, or compress timing to simulate load (for stress tests).  
+   - Filter requests to test edge cases (e.g., rare user inputs).  
+
+```mermaid
+flowchart TB
+    A[Production Traffic] --> B[Sampling Proxy&lt;br /&gt;(SLB or Dedicated Server)]
+    B --> C[Record Requests&lt;br /&gt;(Sample & Store)]
+    C --> D[Test Environment]
+    D --> E[Replay Requests&lt;br /&gt;(Controlled Execution)]
+```  
+
+Teams often build custom replay tools to parse recorded requests, simulate protocols, and add features like data filtering.  
+
+
+## 3. Immutable Infrastructure: Ensuring Consistency Across Environments  
+In traditional setups, servers change over time (patches, configs, etc.), causing "drift" between test and production. **Immutable Infrastructure** fixes this: once created, infrastructure (servers, containers, etc.) is read-only. To change it, deploy *new* instances and retire old ones.  
+
+
+### The "Immutable" Concept  
+Inspired by immutable objects in programming (e.g., Java’s `String`), immutable infrastructure ensures:  
+- No in-place changes to running instances.  
+- Updates require new instances (e.g., blue-green deployments).  
+- Stateful services (like databases) are the exception—immutability works best for *stateless* components.  
+
+
+### Divergence, Convergence, Consistency Models  
+A paper by Steve Traugott (*Why Order Matters*) explains why immutability is critical:  
+
+- **Divergence**: Infrastructure drifts over time (uncontrolled changes → inconsistencies).  
+- **Convergence**: Tools like Puppet/Chef periodically fix drift (but struggles with order, frequency, and "butterfly effects" of small changes).  
+- **Consistency**: Infrastructure remains identical over time (achieved by replacing instances, not modifying them).  
+
+```mermaid
+flowchart TB
+    subgraph Divergence
+        A[Infrastructure 1] --> B[Infrastructure 2&lt;br /&gt;(Uncontrolled Changes)]
+        B --> C[Infrastructure 3&lt;br /&gt;(Diverges Over Time)]
+    end
+    subgraph Convergence
+        D[Desired State] --> E[Actual State 1&lt;br /&gt;(Drifts)]
+        E --> F[Actual State 2&lt;br /&gt;(Converges via Tools)]
+        F --> D
+    end
+    subgraph Consistency
+        G[Day 1 State] --> H[Day 2 State&lt;br /&gt;(Exact Replica)]
+        H --> I[Day 3 State&lt;br /&gt;(Immutable Updates)]
+    end
+```  
+
+
+### Containers Enable Consistency  
+Containers (via layered images) turn every change into a *new image release*. This solves Traugott’s challenges:  
+- **Order**: Each image layer is a deterministic step (no hidden changes).  
+- **Frequency**: Rebuilding images is fast, so updates are frequent and safe.  
+- **Butterfly Effects**: Immutable images eliminate drift—every instance of an image is identical.  
+
+
+### Adapting CD for Immutability  
+In a containerized CD pipeline:  
+- *Every change* (code, config, resource limits) becomes a new image.  
+- Deployments swap old instances with new ones (e.g., rolling updates, blue-green).  
+- Track image history (via Dockerfile versioning) to trace back changes.  
+
+
+## Conclusion  
+Modern continuous delivery relies on three pillars:  
+- **Container Images** as the deployable unit, defined via Dockerfiles and optimized for speed.  
+- **Mock/Replay Testing** to automate regression tests without fragile dependencies or unrealistic scenarios.  
+- **Immutable Infrastructure** to eliminate drift and ensure environments match across stages.  
+
+By mastering these technologies, teams can build CD pipelines that are faster, more reliable, and easier to maintain—delivering value to users with confidence.  
+
+Ready to dive deeper? Experiment with Dockerfile optimizations, set up a mock server for your next test suite, or prototype an immutable deployment pipeline. The future of CD is modular, consistent, and automated—and these tools are your roadmap.

@@ -1,0 +1,176 @@
+---
+title: "Building a Production-Grade Recommendation System: Architecture, Logging, and GBDT+LR Ranking"
+date: "2025-05-25"
+tags: ["Recommendation System", "Machine Learning", "GBDT", "LR", "Distributed Systems"]
+series: "Help you build a recommendation system"
+categories: "algorithm"
+summary: "Learn how to design scalable recommendation systems with Netflix-inspired architecture, implement logging pipelines, and build GBDT+LR ranking models for click-through rate prediction."
+images:
+  [
+    "/static/images/banners/79.jpeg",
+  ]
+authors: ["default"]
+---
+
+Recommendation systems power core experiences in modern internet products—from Netflix’s personalized video suggestions to Uber Eats’ meal recommendations. Building a production-ready recommendation system requires solving three critical challenges: **scalable architecture design**, **user behavior tracking**, and **efficient ranking algorithms**. This guide distills industry best practices to demystify these components.  
+
+
+## Recommendation System Architecture: Offline, Nearline, and Online Layers  
+Modern recommendation systems use a **layered architecture** to balance real-time responsiveness with computational efficiency. Let’s break down Netflix’s iconic three-layer design (offline, nearline, and online) and how they work together:  
+
+
+### 1. Offline Layer: Batch Processing for Foundations  
+The offline layer handles non-real-time tasks:  
+- **Data Storage & Preprocessing**: Store massive user interaction and item metadata in distributed file systems (e.g., HDFS, AWS S3). Use tools like Hive or PySpark to clean, transform, and aggregate data into training datasets.  
+- **Recall Model Training**: Generate initial candidate sets (recall sets) using algorithms like collaborative filtering or matrix factorization. These jobs run daily or weekly, as they don’t require real-time execution.  
+
+
+### 2. Nearline Layer: Near-Real-Time Refinement  
+The nearline layer operates on minute-level timelines:  
+- **Streaming Data Processing**: Consume real-time user actions (e.g., video plays, ratings) from message queues (e.g., Kafka). Combine these with offline user profiles to create fresh features.  
+- **Coarse Ranking**: Narrow down the recall set (from millions to thousands) using near-real-time models. This balances accuracy with latency, acting as a “middle ground” between offline batch jobs and online serving.  
+
+
+### 3. Online Layer: Real-Time Serving  
+The online layer delivers recommendations in milliseconds:  
+- **Fine Ranking**: Use click-through rate (CTR) prediction models (e.g., GBDT+LR) to rank candidates and return the top *N* results.  
+- **Low-Latency Requirements**: Complete feature fetching, model inference, and result assembly in 50–200ms. This demands lightweight models and caching strategies.  
+
+
+Visualize the architecture with Mermaid:  
+```mermaid
+flowchart LR
+    A[Offline Layer] -->|Daily Batch Jobs| B[Nearline Layer]
+    B -->|Minute-Level Updates| C[Online Layer]
+    C -->|User Interactions| A
+    A[Data Storage&lt;br /&gt;HDFS/S3&lt;br /&gt;User/Item Metadata]
+    A -->|Feature Engineering<br />Hive/Spark| A1[Recall Model Training&lt;br /&gt;Collaborative Filtering]
+    B[Real-Time Feature Processing&lt;br /&gt;Kafka/Flink<br />User Clicks/Plays]
+    B --> B1[Coarse Ranking&lt;br /&gt;Nearline Models]
+    C[Low-Latency Serving&lt;br /&gt;CTR Prediction<br />Top-N Recommendation]
+```  
+
+
+## Post-Processing & Logging: Tracking User Behavior  
+Iterating on recommendation systems relies on **user feedback data**. Build a robust logging pipeline to capture interactions across the user journey:  
+
+
+### Log Categories  
+Track four types of logs to understand user behavior:  
+- **Raw Logs**: Full user actions (browsing, searching, purchasing).  
+- **Click Logs**: Clicks on recommended items (item ID, timestamp, position).  
+- **Session Logs**: Sequences of user actions during a single session (e.g., app visit).  
+- **Feedback Logs**: Explicit signals (likes, dislikes, cart additions).  
+
+
+### Log Collection Methods  
+Collect data at both client and server sides:  
+- **Client-Side Instrumentation**: Embed code in web/mobile apps to log events (button clicks, page views). Test coverage to ensure data completeness.  
+- **Server-Side Collection**: Use AOP (Aspect-Oriented Programming) to inject logging logic into backend APIs, or use Kafka for asynchronous event ingestion (to avoid blocking core business logic).  
+
+
+### Log Processing Stack  
+- **Storage**: Use HDFS/S3 for raw logs and HBase/DynamoDB for structured interaction data.  
+- **Computation**: Process logs with Spark/Flink for offline/near-real-time feature extraction (e.g., user personas, behavior patterns).  
+- **Monitoring**: Track system throughput and latency with Prometheus/Grafana; use Nagios/Zabbix for alerting.  
+
+
+## Ranking with GBDT+LR: CTR Prediction in Practice  
+The ranking layer’s core is **click-through rate (CTR) prediction**. The GBDT+LR hybrid model is industry-standard, combining tree-based feature engineering with linear model interpretability.  
+
+
+### Logistic Regression (LR): Baseline Classification  
+LR is a generalized linear model that maps linear outputs to [0, 1] via the Sigmoid function, ideal for binary classification (click vs. no click). Benefits:  
+- **Interpretability**: Feature weights directly show their impact on click probability.  
+- **Efficiency**: Scales to large sparse feature sets (e.g., One-Hot encoded user/item attributes).  
+
+Formula:  
+$$ y = \frac{1}{1 + e^{-(\omega^T x + b)}} $$  
+
+
+### GBDT: Tree-Based Feature Engineering  
+GBDT (Gradient Boosting Decision Tree) trains multiple regression trees iteratively, where each tree learns from the errors of previous trees. Benefits:  
+- **Automatic Feature Crosses**: Learns complex non-linear feature interactions (e.g., *“users who like action movies and stream on weekends”*).  
+- **Robust to Mixed Data Types**: Handles discrete, continuous, and missing values without preprocessing.  
+
+
+### GBDT+LR: Combining Strengths  
+The hybrid approach has two steps:  
+1. **GBDT Generates New Features**: Train GBDT on raw data, then map each sample to the leaf nodes it falls into (encoded as One-Hot vectors). These vectors represent high-order feature crosses.  
+2. **LR Trains on New Features**: Use the One-Hot vectors from GBDT to train LR, learning weights for the engineered features.  
+
+
+### Code Implementation (MovieLens Dataset)  
+```python
+import pandas as pd
+import lightgbm as lgb
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
+
+# Load and preprocess MovieLens data
+ratings = pd.read_csv("ml-1m/ratings.dat", sep="::", header=None, 
+                      names=["user_id", "movie_id", "rating", "timestamp"], engine="python")
+movies = pd.read_csv("ml-1m/movies.dat", sep="::", header=None, 
+                     names=["movie_id", "title", "genres"], engine="python")
+data = pd.merge(ratings, movies, on="movie_id").drop(columns=["timestamp", "title"])
+
+# One-hot encode movie genres
+genres_dummies = data.genres.str.get_dummies(sep="|")
+data = pd.concat([data, genres_dummies], axis=1).drop(columns=["genres"])
+
+# Convert rating to binary (1 = click, 0 = no click)
+data["rating"] = data["rating"].apply(lambda x: 1 if x >= 4 else 0)
+features = data.drop(columns=["user_id", "movie_id", "rating"])
+label = data["rating"]
+
+# Train-test split (80-20)
+split_idx = int(len(data) * 0.8)
+train_x, train_y = features[:split_idx], label[:split_idx]
+test_x, test_y = features[split_idx:], label[split_idx:]
+
+# Step 1: Train GBDT to generate leaf features
+gbdt = lgb.LGBMRegressor(n_estimators=100, max_depth=5, learning_rate=0.1)
+gbdt.fit(train_x, train_y)
+
+# Extract leaf indices for train/test data
+train_leaves = gbdt.predict(train_x, pred_leaf=True)
+test_leaves = gbdt.predict(test_x, pred_leaf=True)
+
+# Convert leaf indices to One-Hot features
+def leaves_to_onehot(leaves):
+    onehot = []
+    for row in leaves:
+        leaf_vec = [0] * gbdt.num_leaves_
+        for leaf in row:
+            leaf_vec[leaf] = 1
+        onehot.append(leaf_vec)
+    return np.array(onehot)
+
+train_onehot = leaves_to_onehot(train_leaves)
+test_onehot = leaves_to_onehot(test_leaves)
+
+# Step 2: Train LR on One-Hot features
+lr = LogisticRegression()
+lr.fit(train_onehot, train_y)
+
+# Evaluate model performance
+y_pred = lr.predict(test_onehot)
+print(f"Accuracy: {accuracy_score(test_y, y_pred):.4f}")
+print(f"Precision (macro): {precision_score(test_y, y_pred, average='macro'):.4f}")
+print(f"Recall (macro): {recall_score(test_y, y_pred, average='macro'):.4f}")
+print(f"F1 (macro): {f1_score(test_y, y_pred, average='macro'):.4f}")
+```  
+
+**Code Explanation**:  
+- **Data Prep**: Merge MovieLens ratings with movie metadata, then One-Hot encode genres.  
+- **Binary Task**: Treat ratings ≥4 as “click” (1) and others as “no click” (0).  
+- **GBDT Feature Engineering**: Generate leaf node indices, then convert them to One-Hot vectors to capture non-linear interactions.  
+- **LR Training**: Learn weights for the GBDT-generated features to predict click probability.  
+
+
+## Key Takeaways  
+1. **Layered Architecture**: Offline batch processing, nearline streaming, and online low-latency serving work together to balance scale and speed.  
+2. **Logging Pipeline**: Track user interactions end-to-end to fuel algorithm iteration and system monitoring.  
+3. **GBDT+LR for CTR**: Leverage tree models for automatic feature engineering and linear models for interpretability—ideal for production-grade ranking.  
+
+From Netflix’s architectural blueprint to GBDT+LR code, the heart of recommendation systems is **data flow and algorithm synergy**—turning offline-learned insights into real-time user value, while using user feedback to continuously improve.

@@ -1,0 +1,246 @@
+---
+title: "Building Industrial-Strength Recommendation Systems: From Feature Engineering to NeuralCF and End-to-End Deployment"
+date: "2024-09-30"
+tags: ["Recommendation System", "Spark", "TensorFlow", "NeuralCF", "Feature Engineering", "Embedding"]
+series: "Deep learning recommendation system actual combat"
+categories: "ai"
+summary: "This guide explores key techniques for building recommendation systems—using Spark for big data feature engineering, implementing end-to-end similar item recommendations with Embeddings and Redis, and leveraging NeuralCF and two-tower models for advanced deep learning architectures. Learn industry-proven practices for data processing, model development, and production deployment."
+images:
+  [
+    "/static/images/banners/132.jpeg",
+  ]
+authors: ["default"]
+---
+
+## Introduction: The Landscape of Modern Recommendation Systems  
+Recommendation systems power personalized experiences across platforms like Netflix, Amazon, and YouTube. Building them requires mastering **data processing**, **feature engineering**, **model architecture**, and **production deployment**. In this guide, we’ll integrate three core topics—big data feature engineering with Spark, end-to-end similar item recommendation, and Neural Collaborative Filtering (NeuralCF)—to show how to build industrial-strength recommendation systems.  
+
+
+## 1. Big Data Feature Engineering with Spark  
+Industrial recommendation systems deal with terabytes of data, so distributed computing is non-negotiable. **Apache Spark** is the de facto standard for scaling data processing. Let’s break down how to use Spark for feature engineering.  
+
+
+### Spark: Distributed Computing for Big Data  
+Spark’s architecture enables parallel processing across clusters. Key concepts:  
+- **Distributed Partitions**: Data is split into partitions across worker nodes.  
+- **DAG Execution**: Tasks are optimized into a Directed Acyclic Graph (DAG), minimizing costly *shuffle* operations (data transfer between nodes).  
+
+```mermaid
+flowchart LR
+    A[Manager Node] --> B[Worker Nodes]
+    B --> C[Partitions]
+    C --> D[DAG Execution<br>Map/Filter (Parallel) --> Shuffle (Join/GroupBy) --> Reduce]
+    D --> E[Result to Driver]
+```  
+
+
+### Categorical Features: One-Hot & Multi-Hot Encoding  
+Categorical features (e.g., movie genres, user IDs) can’t be fed directly into models. **One-hot encoding** converts categories into binary vectors. For multi-value features (e.g., a movie with genres *action* and *comedy*), use **multi-hot encoding**.  
+
+#### Spark Implementation (Scala)  
+Use `OneHotEncoderEstimator` from Spark MLlib:  
+```scala
+def oneHotEncoderExample(samples: DataFrame): Unit = {
+  // Convert movieId string to integer for encoding
+  val samplesWithIdNumber = samples.withColumn(
+    "movieIdNumber", 
+    col("movieId").cast(IntegerType)
+  )
+
+  // Define OneHotEncoder for the movieId feature
+  val oneHotEncoder = new OneHotEncoderEstimator()
+    .setInputCols(Array("movieIdNumber"))
+    .setOutputCols(Array("movieIdVector"))
+    .setDropLast(false) // Keep all categories
+
+  // Train the encoder and transform data
+  val oneHotEncoded = oneHotEncoder.fit(samplesWithIdNumber).transform(samplesWithIdNumber)
+  oneHotEncoded.printSchema() // Inspect output schema
+  oneHotEncoded.show(10)     // Preview transformed data
+}
+// Reference: com.wzhe.sparrowrecsys.offline.spark.featureeng.FeatureEngineering.oneHotEncoderExample
+```  
+
+
+### Numerical Features: Normalization & Bucketing  
+Numerical features (e.g., movie ratings, view counts) often have skewed distributions or inconsistent scales. Use:  
+- **Normalization** (e.g., `MinMaxScaler`) to scale values to `[0, 1]`.  
+- **Bucketing** (e.g., `QuantileDiscretizer`) to group values into bins (reduces sensitivity to outliers).  
+
+#### Spark Implementation (Scala)  
+Process movie rating features:  
+```scala
+def ratingFeatures(samples: DataFrame): Unit = {
+  // Generate numerical features: count, average, variance of ratings
+  val movieFeatures = samples.groupBy(col("movieId"))
+    .agg(
+      count(lit(1)).as("ratingCount"),
+      avg(col("rating")).as("avgRating"),
+      variance(col("rating")).as("ratingVar")
+    )
+    .withColumn("avgRatingVec", double2vec(col("avgRating"))) // Convert double to vector for scaling
+
+  // Bucket rating count into 100 quantiles
+  val ratingCountDiscretizer = new QuantileDiscretizer()
+    .setInputCol("ratingCount")
+    .setOutputCol("ratingCountBucket")
+    .setNumBuckets(100)
+
+  // Normalize average rating to [0, 1]
+  val ratingScaler = new MinMaxScaler()
+    .setInputCol("avgRatingVec")
+    .setOutputCol("scaleAvgRating")
+
+  // Pipeline to execute both transformations
+  val pipeline = new Pipeline().setStages(Array(ratingCountDiscretizer, ratingScaler))
+  val processedFeatures = pipeline.fit(movieFeatures).transform(movieFeatures)
+  processedFeatures.show() // Preview final features
+}
+// Reference: com.wzhe.sparrowrecsys.offline.spark.featureeng.FeatureEngineering.ratingFeatures
+```  
+
+
+## 2. End-to-End Similar Item Recommendation  
+Let’s build a **similar movie recommendation** system, end-to-end. We’ll use embeddings for item similarity, Redis for low-latency lookups, and a modular serving architecture.  
+
+
+### Step 1: Embedding Generation with Spark & Redis  
+Embeddings capture item similarity (e.g., *The Dark Knight* and *Batman Begins* should have similar embeddings). Use techniques like **Item2vec** or **Graph Embeddings (DeepWalk/Node2vec)**.  
+
+- **Spark Training**: Generate embeddings on distributed data.  
+- **Redis Storage**: Cache embeddings for low-latency access in production.  
+
+```mermaid
+flowchart TB
+    A[Raw Data<br>(MovieLens)] --> B[Spark Data Processing]
+    B --> C[Embedding Training<br>(Item2vec, DeepWalk)]
+    C --> D[Store Embeddings in Redis]
+    D --> E[Online Service<br>(Retrieval, Ranking)]
+```  
+
+
+### Step 2: Online Serving Architecture  
+The serving layer handles user requests in milliseconds. Key components:  
+- **Candidate Generation**: Fetch potential items (e.g., all movies in MovieLens).  
+- **Retrieval**: Use embedding similarity to find top candidates (e.g., `retrievalCandidatesByEmbedding`).  
+- **Ranking**: Score candidates by similarity (e.g., cosine or dot product).  
+
+#### Code Logic (Conceptual)  
+In a production service (e.g., `SimilarMovieProcess`):  
+```scala
+class SimilarMovieProcess {
+  // Fetch candidate movies (simplified: all movies in memory)
+  def getCandidateMovies(): List[Movie] = ...
+
+  // Retrieve top candidates using embedding similarity
+  def retrievalCandidatesByEmbedding(targetMovieId: String, redisClient: RedisClient): List[Movie] = {
+    val targetEmbedding = redisClient.getEmbedding(targetMovieId)
+    getCandidateMovies()
+      .map(movie => (movie, computeSimilarity(targetEmbedding, movie.embedding)))
+      .sortBy(-_._2)
+      .take(20) // Top 20 candidates
+      .map(_._1)
+  }
+
+  // Rank candidates (e.g., refine with additional signals)
+  def rankCandidates(candidates: List[Movie]): List[Movie] = ...
+}
+```  
+
+
+### Step 3: Frontend Integration  
+Use **HTML + AJAX** to fetch recommendations asynchronously (similar to React/Vue patterns). For example:  
+```html
+<!-- movie.html -->
+<div id="similar-movies"></div>
+<script>
+  // Fetch recommendations via API
+  const movieId = new URLSearchParams(window.location.search).get('movieId');
+  fetch(`/api/similar?movieId=${movieId}`)
+    .then(response => response.json())
+    .then(movies => {
+      const container = document.getElementById('similar-movies');
+      movies.forEach(movie => {
+        container.innerHTML += `<div class="movie-card">${movie.title}</div>`;
+      });
+    });
+</script>
+```  
+
+
+## 3. Neural Collaborative Filtering (NeuralCF) & Two-Tower Models  
+Traditional collaborative filtering struggles with sparse data. **NeuralCF** uses deep learning to improve generalization, while **two-tower models** optimize for production scalability.  
+
+
+### From Matrix Factorization to NeuralCF  
+- **Matrix Factorization** uses dot product of user/item embeddings (simple but limited).  
+- **NeuralCF** replaces the dot product with a multi-layer perceptron (MLP) to model complex interactions.  
+
+```mermaid
+flowchart LR
+    subgraph Matrix Factorization
+        A[User ID (One-Hot)] --> B[User Embedding]
+        C[Item ID (One-Hot)] --> D[Item Embedding]
+        B --> E[Dot Product] --> F[Prediction]
+    end
+    subgraph NeuralCF
+        G[User ID (One-Hot)] --> H[User Embedding]
+        I[Item ID (One-Hot)] --> J[Item Embedding]
+        H --> K[Concatenate] --> L[MLP Layers<br>(ReLU, Dense)] --> M[Prediction (Sigmoid)]
+    end
+```  
+
+
+### Two-Tower Architecture: Scalability & Serving  
+Two-tower models split logic into **user tower** and **item tower**, with a simple interaction layer (e.g., dot product). This enables:  
+- Precomputing item embeddings offline (store in Redis).  
+- Lightweight online inference (only compute user embeddings and dot product).  
+
+#### TensorFlow Implementation (Python)  
+Define two NeuralCF variants:  
+```python
+# NeuralCF with MLP interaction (Model 1)
+def neural_cf_model_1(feature_inputs, item_feature_columns, user_feature_columns, hidden_units):
+    item_tower = tf.keras.layers.DenseFeatures(item_feature_columns)(feature_inputs)
+    user_tower = tf.keras.layers.DenseFeatures(user_feature_columns)(feature_inputs)
+    interact = tf.keras.layers.concatenate([item_tower, user_tower])
+    for units in hidden_units:
+        interact = tf.keras.layers.Dense(units, activation='relu')(interact)
+    output = tf.keras.layers.Dense(1, activation='sigmoid')(interact)
+    return tf.keras.Model(feature_inputs, output)
+
+# Two-Tower NeuralCF (Model 2)
+def neural_cf_model_2(feature_inputs, item_feature_columns, user_feature_columns, hidden_units):
+    # Item tower with MLP
+    item_tower = tf.keras.layers.DenseFeatures(item_feature_columns)(feature_inputs)
+    for units in hidden_units:
+        item_tower = tf.keras.layers.Dense(units, activation='relu')(item_tower)
+    
+    # User tower with MLP
+    user_tower = tf.keras.layers.DenseFeatures(user_feature_columns)(feature_inputs)
+    for units in hidden_units:
+        user_tower = tf.keras.layers.Dense(units, activation='relu')(user_tower)
+    
+    # Dot product for interaction
+    output = tf.keras.layers.Dot(axes=1)([item_tower, user_tower])
+    return tf.keras.Model(feature_inputs, output)
+```  
+
+
+## 4. Evaluation & Iteration  
+Measure recommendation quality with:  
+- **SpotCheck**: Manually verify recommendations (e.g., *Toy Story* should recommend other animations).  
+- **Ground Truth**: Compare with authoritative sources (e.g., IMDB’s *More Like This*).  
+- **Business Metrics**: Track CTR, watch time, or conversion rates.  
+
+
+## Conclusion & Next Steps  
+We’ve covered:  
+- Scalable feature engineering with Spark.  
+- End-to-end similar item recommendation with embeddings and Redis.  
+- Advanced deep learning with NeuralCF and two-tower models.  
+
+Next, explore deep recommendation models (e.g., Wide & Deep, DeepFM) and production optimization (model serving, A/B testing). The journey to building industry-leading recommendation systems starts with mastering these fundamentals!  
+
+
+*Stay tuned for the next chapter on deep recommendation model architectures—where we’ll dive into models that power today’s largest platforms.*

@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation'
 import { allBlogs } from 'contentlayer/generated'
 import { Container } from '~/components/ui/container'
-import { SectionTitle } from '~/components/ui/section-title'
+import { PageHeader } from '~/components/ui/page-header'
 import { getSeriesPosts, sortPosts } from '~/utils/misc'
 import Link from 'next/link'
 
@@ -18,8 +18,8 @@ export async function generateStaticParams() {
   }))
 }
 
-export async function generateMetadata(props: { params: { slug: string } }) {
-  const params = props.params
+export async function generateMetadata(props: { params: Promise<{ slug: string }> }) {
+  const params = await props.params
   const slug = params.slug
   const decodedSlug = decodeURIComponent(slug)
 
@@ -40,8 +40,8 @@ export async function generateMetadata(props: { params: { slug: string } }) {
   }
 }
 
-export default async function SeriesSlugPage(props: { params: { slug: string } }) {
-  const params = props.params
+export default async function SeriesSlugPage(props: { params: Promise<{ slug: string }> }) {
+  const params = await props.params
   const slug = params.slug
   const decodedSlug = decodeURIComponent(slug)
   const allSortedPosts = sortPosts(allBlogs)
@@ -61,13 +61,10 @@ export default async function SeriesSlugPage(props: { params: { slug: string } }
   return (
     <Container>
       <div className="space-y-4 divide-y divide-gray-200 dark:divide-gray-700">
-        <SectionTitle>{seriesName} Series</SectionTitle>
-        <div className="space-y-2 pb-8 pt-6 md:space-y-5">
-          <p className="text-lg leading-7 text-gray-500 dark:text-gray-400">
-            This series contains {seriesPosts.length}{' '}
-            {seriesPosts.length === 1 ? 'article' : 'articles'}
-          </p>
-        </div>
+        <PageHeader 
+          title={`${seriesName} Series`}
+          description={`This series contains ${seriesPosts.length} ${seriesPosts.length === 1 ? 'article' : 'articles'}`}
+        />
         <div className="space-y-10 pt-10">
           {seriesPosts.length > 0 ? (
             <ul className="space-y-6">
@@ -121,4 +118,4 @@ export default async function SeriesSlugPage(props: { params: { slug: string } }
       </div>
     </Container>
   )
-}
+} 

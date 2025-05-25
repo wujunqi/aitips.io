@@ -1,0 +1,214 @@
+---
+title: 'Backend BaaS Transformation: Microservices, Serverless, and Multi-Cloud FaaS'
+date: '2025-05-25'
+tags: ['Serverless', 'Microservices', 'BaaS', 'FaaS', 'Distributed Systems']
+series: "Serverless Deep Dive"
+categories: "backend"
+summary: 'Learn how to transform backend systems into NoOps BaaS using microservices, decouple databases with message queues, secure APIs with JWT, and deploy FaaS across clouds with frameworks like Midway FaaS.'
+images:
+  [
+    '/static/images/banners/9.jpeg',
+  ]
+authors: ['default']
+---
+
+# Backend BaaS Transformation: Microservices, Serverless, and Multi-Cloud FaaS  
+
+In modern cloud architectures, **Serverless** and **BaaS (Backend as a Service)** are redefining how we build scalable systems. While FaaS (Function as a Service) excels at event - driven workloads, directly connecting FaaS to traditional stateful databases introduces overhead. This is where *backend BaaS transformation* comes in — turning backend logic into NoOps data interfaces. To master this, we leverage **microservices** (a natural ally of Serverless) to decompose monoliths, decouple stateful components, and enable seamless scaling. Let’s break down this journey, from microservices fundamentals to multi - cloud FaaS deployment.  
+
+
+## 1. Microservices: The Foundation of BaaS  
+
+Microservices aren’t new, but they’re critical to BaaS. Let’s start with the basics:  
+
+
+### What Are Microservices?  
+AWS defines microservices as *"small, independent services communicating via well - defined APIs, owned by small teams"*. Popularized after Martin Fowler’s 2014 blog, microservices split monolithic apps into single - responsibility modules. Each module exposes APIs and manages its own data model, enabling independent scaling, deployment, and reuse.  
+
+
+### Microservices + Serverless: Shared Philosophy  
+Both microservices and Serverless stem from the [Twelve - Factor App](https://12factor.net/) principles (e.g., statelessness, API - driven communication). For example:  
+- **FaaS** (a core component of Serverless) often implements microservices: each function can be seen as a "micro" service.  
+- Microservices emphasize *decoupling* — just as BaaS aims to turn backend logic into modular, NoOps APIs.  
+
+
+### The 10 Pillars of Microservices  
+To operationalize microservices, we focus on 10 key elements (informed by real - world practice):  
+1. **APIs**: Use RESTful/HTTP interfaces for communication.  
+2. **Service Invocation**: Determine how services call each other (such as through HTTP requests).  
+3. **Service Discovery**: Locate services using DNS instead of IPs.  
+4. **Logging & Tracing**: Implement debugging for distributed systems (for example, using OpenTelemetry).  
+5. **Disaster Recovery**: Set up redundancy and failover mechanisms.  
+6. **Monitoring**: Collect metrics for performance (like using Prometheus).  
+7. **Scaling**: Enable auto - scaling based on load.  
+8. **Deployment Pipelines**: Establish CI/CD for safe releases.  
+9. **Authentication/Authorization**: Secure APIs (for instance, using JWT).  
+
+Notice how these align with Serverless goals: *NoOps, pay - per - use, rapid iteration*.  
+
+
+### Example: Todo App Microservices Decomposition  
+Let’s use a "Todo App" (with a single - page frontend + backend) to see microservices in action. The monolithic backend (in MVC style) has two core domains: *users* and *todos*. We split it into two microservices:  
+- `user - service`: Manages user authentication and data, and exposes `/user` APIs.  
+- `todo - service`: Manages tasks and exposes `/todo` APIs.  
+
+Each service owns its database (initially stateful). Later, we’ll make these *effectively stateless* using message queues.  
+
+
+## 2. Decoupling Stateful Databases with Message Queues  
+
+Stateful databases (such as MySQL) are scaling bottlenecks. To make them *stateless for the system* (even if they are stateful internally), we use **message queues** (like Kafka) for data synchronization.  
+
+
+### How It Works  
+1. A microservice’s database (e.g., MySQL) generates binary logs when there are write operations.  
+2. A sidecar process sends these logs to a message queue (Kafka).  
+3. All service instances subscribe to the queue and apply log changes to their local databases.  
+
+This ensures all instances stay in sync. For our Todo App:  
+- `todo - service` writes to Kafka when todos change.  
+- All `todo - service` instances consume Kafka messages to update their local databases.  
+
+```mermaid
+flowchart LR
+    A[Todo Service Instance 1] -->|Write to DB| B[Binary Logs]
+    B --> C[Kafka Message Queue]
+    C --> D[Todo Service Instance 2]
+    D -->|Apply Logs| E[Local DB Sync]
+    A -->|Read from DB| E
+```  
+
+Tradeoff: There are minor sync delays (acceptable for most apps, according to the CAP theorem).  
+
+
+## 3. Decomposing Microservices with DDD  
+
+Over - or under - decomposing microservices can cause problems (long call chains vs. low reuse). The solution is **Domain - Driven Design (DDD)**.  
+
+
+### What Is DDD?  
+DDD (introduced by Eric Evans in 2004) models systems around *business domains*. It helps identify bounded contexts (logical service boundaries) and aligns technical design with business logic. For example, in our Todo App:  
+- *User domain*: Includes registration, authentication, and profiles.  
+- *Todo domain*: Covers task creation, prioritization, and sharing.  
+
+These domains become microservices. As the app evolves, DDD helps rebalance services — there’s no need to get it perfect upfront.  
+
+
+### Evolution of a Dynamic Microservices Network  
+Microservices form a *dynamic network*: services that interact frequently cluster together, while rarely used services become edge nodes. Over time, you can merge overly fine - grained services and split monolithic ones. For our Todo App:  
+- Start with `user` and `todo` services.  
+- As features like "task sharing" are added, split `todo` into `task - management` and `sharing` (if sharing becomes complex).  
+
+
+## 4. Orchestrating Services with Event Streaming  
+
+After decomposing, we *orchestrate* services into a cohesive app. Beyond traditional API chaining, **event streaming** (such as AWS Step Functions, Apache Kafka Streams) models workflows as event - driven pipelines.  
+
+
+### Example: User Registration Workflow  
+1. When a user submits registration, the `user - service` saves the data to the DB.  
+2. A DB write triggers a Kafka event, which then triggers an FaaS function to send a verification email.  
+3. When the user clicks the email link, an FaaS validates the token and updates the DB to "verified".  
+
+This replaces rigid API calls with flexible, event - driven steps:  
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant UserService
+    participant Kafka
+    participant EmailFaaS
+    User->>UserService: Submit registration
+    UserService->>UserService: Save to DB
+    UserService->>Kafka: Emit "user-registered" event
+    Kafka->>EmailFaaS: Trigger email send
+    EmailFaaS->>User: Send verification email
+    User->>EmailFaaS: Click verify link
+    EmailFaaS->>UserService: Validate token
+    UserService->>UserService: Mark as verified
+```  
+
+
+## 5. Security & Deployment Pipelines  
+
+Microservices and FaaS require robust security and CI/CD.  
+
+
+### Securing APIs with JWT  
+To authenticate clients (without hardcoding secrets in the frontend), use **JSON Web Tokens (JWT)**:  
+- The server issues a signed JWT after login.  
+- The frontend includes the JWT in API requests.  
+- Services verify JWT signatures using a shared secret.  
+
+For backend - to - backend calls, use VPC/IP whitelisting or service meshes (like Istio).  
+
+
+### Deployment Pipelines for Safe Releases  
+Serverless apps update quickly, so safety is crucial. A typical pipeline:  
+1. **CI**: Run tests and check coverage.  
+2. **Staging**: Deploy to a staging environment with mock traffic.  
+3. **Canary Release**: Roll out to 1% of users and monitor.  
+4. **Production**: Perform full rollout (or rollback if there are issues).  
+
+Tools like AWS CodePipeline or GitHub Actions can automate this process.  
+
+
+## 6. FaaS: Use Cases and Multi - Cloud Tools  
+
+FaaS excels in **event - driven tasks** (such as image processing, webhooks) and **Serverless apps** (full - stack on FaaS). But vendor lock - in is a risk — use these tools:  
+
+
+### 1. Serverless Framework  
+As the oldest cross - cloud tool, it supports AWS, GCP, Azure, and Knative. Define apps with YAML:  
+
+```yaml
+service: todo-app
+provider: aws
+functions:
+  todo-api:
+    handler: src/todo.handler
+    events:
+      - http: GET /todo
+```  
+
+
+### 2. Midway FaaS  
+Alibaba’s Node.js - focused framework for multi - cloud FaaS. Features:  
+- One codebase can be deployed to Alibaba Cloud, Tencent Cloud, etc.  
+- Supports the migration of Express/Koa/Egg.js applications.  
+
+Deploy our Todo App with Midway:  
+
+```bash
+npm install -g @midwayjs/faas-cli
+f deploy  # Deploys based on f.yml config
+```  
+
+
+### 3. Malagu  
+A TypeScript - first, full - stack Serverless framework. It enables RPC - style frontend - backend communication (eliminating REST overhead).  
+
+
+### 4. Alibaba Cloud Development Platform  
+It offers prebuilt templates (including Midway/Malagu) for rapid Serverless app creation. Ideal for teams new to Serverless.  
+
+
+## Conclusion & Hands - On Challenge  
+
+Backend BaaS transformation combines the decoupling of microservices with the NoOps nature of Serverless. Key takeaways:  
+- Microservices break down monoliths into scalable, reusable modules.  
+- Message queues make stateful databases *effectively stateless*.  
+- DDD and event streaming manage service complexity.  
+- JWT and CI/CD ensure security and development speed.  
+- Tools like Midway FaaS break FaaS vendor lock - in.  
+
+
+### Homework: Deploy the Todo App with Midway FaaS  
+1. Clone the [Midway FaaS Todo repo](https://github.com/pusongyang/todolist-backend/tree/lesson11).  
+2. Install dependencies: `npm install`.  
+3. Configure `f.yml` with your cloud provider (Alibaba or Tencent Cloud).  
+4. Test locally: `f invoke -p` → visit `http://localhost:3000`.  
+5. Deploy: `f deploy` → access your multi - cloud Todo app!  
+
+
+Explore the endless possibilities of Serverless — your next project might redefine how we build cloud systems. Happy coding!

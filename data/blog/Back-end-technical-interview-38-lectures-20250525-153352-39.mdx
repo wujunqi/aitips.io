@@ -1,0 +1,346 @@
+---
+title: "Building Scalable Systems: Design Principles, Modeling, and Data Storage Strategies"
+date: "2025-05-25"
+tags: ["software-design", "backend", "database", "design-patterns"]
+series: "Back-end technical interview 38 lectures"
+categories: "backend"
+summary: "Learn how the Open/Closed Principle and design patterns enable extensibility, how software modeling (4+1 views, UML) aligns teams, and how replication, sharding, and NoSQL solve data scaling challenges. Master the pillars of maintainable, scalable systems."
+images: ["/static/images/banners/23.jpeg"]
+authors: ["default"]
+---
+
+Building robust software systems requires balancing **flexible design**, **clear architecture communication**, and **scalable data management**. In this guide, we’ll integrate three key concepts—*the Open/Closed Principle (OCP) with design patterns*, *software modeling for complex systems*, and *data storage strategies for distributed environments*—to show how they work together to create maintainable, scalable applications.  
+
+
+### Part 1: The Open/Closed Principle & Design Patterns  
+The **Open/Closed Principle (OCP)** states: *Software entities (modules, classes, functions) should be open for extension but closed for modification*. In practice, this means adding new features without changing existing code. Let’s explore how *design patterns* solve this challenge.  
+
+
+#### A Flawed Design: The “Rigid Button” Example  
+Imagine designing a phone’s dial pad, where a `Button` class interacts with a `Dialer`. Here’s a naive implementation:  
+
+```java
+public class Button {
+    public final static int SEND_BUTTON = -99;
+    private Dialer dialer;
+    private int token;
+
+    public Button(int token, Dialer dialer) {
+        this.token = token;
+        this.dialer = dialer;
+    }
+
+    public void press() {
+        switch (token) {
+            case 0, 1, 2, 3, 4, 5, 6, 7, 8, 9: // Handle digit buttons
+                dialer.enterDigit(token);
+                break;
+            case SEND_BUTTON: // Handle send button
+                dialer.dial();
+                break;
+            default:
+                throw new UnsupportedOperationException("Unknown button pressed: token=" + token);
+        }
+    }
+}
+
+public class Dialer {
+    public void enterDigit(int digit) {
+        System.out.println("Enter digit: " + digit);
+    }
+
+    public void dial() {
+        System.out.println("Dialing...");
+    }
+}
+```  
+
+This design **violates OCP**:  
+- Adding new button types (e.g., `*` or `#`) requires modifying `Button`’s `switch` block.  
+- Reusing `Button` with a different device (e.g., a keypad for a security system) requires changing `Button` to depend on a new class (not just `Dialer`).  
+- The `switch` block is brittle—small changes risk bugs.  
+
+
+#### Fix 1: Strategy Pattern for Decoupling  
+The **Strategy Pattern** introduces an abstract interface (`ButtonServer`) to decouple `Button` from `Dialer`. `Dialer` implements `ButtonServer`, so `Button` depends on the interface (not the concrete class).  
+
+```java
+// Abstract interface (strategy)
+public interface ButtonServer {
+    void buttonPressed(int token);
+}
+
+// Concrete implementation (Dialer)
+public class Dialer implements ButtonServer {
+    @Override
+    public void buttonPressed(int token) {
+        if (token >= 0 && token &lt;= 9) {
+            enterDigit(token);
+        } else if (token == SEND_BUTTON) {
+            dial();
+        }
+    }
+
+    public void enterDigit(int digit) { /* ... */ }
+    public void dial() { /* ... */ }
+}
+
+// Button now depends on the interface
+public class Button {
+    private ButtonServer server;
+    private int token;
+
+    public Button(int token, ButtonServer server) {
+        this.token = token;
+        this.server = server;
+    }
+
+    public void press() {
+        server.buttonPressed(token);
+    }
+}
+```  
+
+With this pattern:  
+- New devices (e.g., a security keypad) only need to implement `ButtonServer`—no changes to `Button`.  
+- New button types don’t require modifying `Button`’s `press()` method.  
+
+
+#### Fix 2: Adapter Pattern for Legacy Systems  
+If `Dialer` is legacy code (can’t be modified), the **Adapter Pattern** creates a bridge between `ButtonServer` and `Dialer`:  
+
+```java
+// Adapts Dialer to ButtonServer for digit buttons
+public class DigitButtonDialerAdapter implements ButtonServer {
+    private Dialer dialer;
+    private int digit;
+
+    public DigitButtonDialerAdapter(Dialer dialer, int digit) {
+        this.dialer = dialer;
+        this.digit = digit;
+    }
+
+    @Override
+    public void buttonPressed() {
+        dialer.enterDigit(digit);
+    }
+}
+
+// Adapts Dialer to ButtonServer for send button
+public class SendButtonDialerAdapter implements ButtonServer {
+    private Dialer dialer;
+
+    public SendButtonDialerAdapter(Dialer dialer) {
+        this.dialer = dialer;
+    }
+
+    @Override
+    public void buttonPressed() {
+        dialer.dial();
+    }
+}
+```  
+
+Now `Dialer` remains unmodified, and `Button` works with any adapter implementing `ButtonServer`.  
+
+
+#### Fix 3: Observer Pattern for Multi-Device Control  
+To let one `Button` control *multiple* devices (e.g., a dialer + a speaker + a light), use the **Observer Pattern**:  
+
+```java
+public class Button {
+    private List&lt;ButtonListener&gt; listeners = new ArrayList<&gt;();
+
+    public void addListener(ButtonListener listener) {
+        listeners.add(listener);
+    }
+
+    public void press() {
+        for (ButtonListener listener : listeners) {
+            listener.buttonPressed();
+        }
+    }
+}
+
+// Listener interface
+public interface ButtonListener {
+    void buttonPressed();
+}
+
+// Example: Phone class wires Button to Dialer + Speaker
+public class Phone {
+    private Dialer dialer = new Dialer();
+    private Button digitButton;
+    private Button sendButton;
+
+    public Phone() {
+        digitButton = new Button();
+        digitButton.addListener(() -> dialer.enterDigit(5)); // Example digit: 5
+
+        sendButton = new Button();
+        sendButton.addListener(() -> dialer.dial());
+        sendButton.addListener(() -> new Speaker().playSound("dial-tone"));
+    }
+}
+```  
+
+Observers (devices) register with `Button`; `Button` notifies all observers on `press()`. New devices only need a `ButtonListener` implementation—no changes to `Button`.  
+
+
+#### Fix 4: Template Method for Button-Specific Logic  
+If buttons need custom behavior (e.g., a `SendButton` that logs usage), the **Template Method Pattern** defines a “skeleton” in a superclass:  
+
+```java
+public abstract class Button {
+    public void press() {
+        onPress(); // Subclass implements this
+        notifyListeners(); // Shared logic
+    }
+
+    protected abstract void onPress(); // Template method
+    private void notifyListeners() { /* ... */ }
+}
+
+public class SendButton extends Button {
+    @Override
+    protected void onPress() {
+        Logger.log("Send button pressed");
+    }
+}
+```  
+
+Subclasses (like `SendButton`) customize `onPress()` without altering `Button`’s core logic.  
+
+
+#### Key Takeaway: Abstraction Enables OCP  
+OCP works through **abstraction** (interfaces/abstract classes). Design patterns (Strategy, Adapter, Observer, Template Method) all rely on abstraction to let you extend behavior *without modifying existing code*.  
+
+
+### Part 2: Software Modeling for Complex Systems  
+Large systems require alignment between business logic and technical implementation. **Software modeling** translates real-world problems into structured software blueprints.  
+
+
+#### Why Model?  
+Modeling bridges two realities:  
+1. **Domain problems** (e.g., “How do users place orders in an e-commerce app?”).  
+2. **Software systems** (e.g., “Which services handle orders? How do they interact with databases?”).  
+
+Models help teams:  
+- Agree on system architecture.  
+- Track dependencies between components.  
+- Plan for scalability and maintenance.  
+
+
+#### The 4+1 View Model  
+The **4+1 View Model** is a framework for modeling software from multiple perspectives:  
+
+```mermaid
+mindmap
+    root((4+1 View Model))
+        Logical View : Functional modules, class dependencies  
+        Development View : Code structure, packages, 3rd-party libraries  
+        Process View : Runtime processes, threads, concurrency  
+        Physical View : Deployment (servers, cloud instances, networks)  
+        Scenario View : Use cases like user places order connecting all views   
+```  
+
+- **Logical View**: Focuses on *what* the system does (e.g., `OrderService`, `PaymentService`).  
+- **Development View**: Focuses on *how* code is organized (e.g., Maven modules, Git repositories).  
+- **Process View**: Focuses on *runtime behavior* (e.g., microservices in containers, thread pools).  
+- **Physical View**: Focuses on *deployment* (e.g., AWS EC2 instances, Kubernetes clusters).  
+- **Scenario View**: Ties views together with real-world use cases (e.g., “User checks out” involves `OrderService` → `PaymentService` → database).  
+
+
+#### UML: The Universal Modeling Language  
+**Unified Modeling Language (UML)** is the de facto tool for creating these views. It’s a “language” for:  
+- **Communication**: Aligning product managers, engineers, and testers.  
+- **Thinking**: Designing systems before writing code.  
+
+UML is flexible—teams often use “dialects” (e.g., simplifying class diagrams for faster iteration). The goal is to *convey intent*, not rigidly follow syntax.  
+
+
+#### Key Takeaway: Modeling Aligns Teams  
+By defining systems through 4+1 views and UML, you ensure everyone—from junior developers to stakeholders—understands the system’s structure and behavior.  
+
+
+### Part 3: Scaling Data Storage in Distributed Systems  
+Data storage is often the bottleneck in high-traffic systems. Let’s explore techniques to scale read/write performance and storage capacity.  
+
+
+#### Challenge: Storage & Latency  
+Hard drives are slower than CPUs/RAM, and data consistency/availability requirements add complexity. Three core strategies: *replication*, *sharding*, and *NoSQL databases*.  
+
+
+#### 1. Database Replication (Master-Slave)  
+For read-heavy workloads, **master-slave replication** (e.g., in MySQL) splits read/write traffic:  
+
+```mermaid
+flowchart LR
+    A[Client Write] --> B[Master: Write to Binlog]
+    B --> C[Replica Thread: Send Binlog to Slave]
+    C --> D[Slave: Apply Binlog → Relay Log → Replay SQL]
+    A --> E[Client Read] --> F[Read from Slave (Load-Balanced)]
+```  
+
+- **Write** to the master (handles data updates).  
+- **Read** from slaves (scales read capacity, supports analytics/backups).  
+
+For high availability, use **master-master replication** (two masters, one active at a time).  
+
+
+#### 2. Database Sharding  
+To solve *storage capacity* (e.g., a 10TB user table), **sharding** splits data across servers. For example, split a `Users` table by user ID (even/odd) or region.  
+
+Avoid hardcoding sharding logic in application code—use a middleware like **MyCAT** to route queries:  
+
+```mermaid
+flowchart LR
+    A[Client SQL] --> B[MyCAT Middleware]
+    B --> C[Parse Sharding Key (e.g., user ID, region)]
+    C --> D[Route to Shard DB]
+    D --> E[Execute SQL] --> F[Return Result]
+```  
+
+Sharding tradeoff: Adds complexity (cross-shard queries, data rebalancing).  
+
+
+#### 3. NoSQL Databases & CAP Theorem  
+**NoSQL databases** (e.g., Cassandra, HBase) use key-value storage for scale. They embrace the **CAP Theorem**: *Distributed systems can’t guarantee Consistency, Availability, and Partition Tolerance simultaneously*.  
+
+For web apps, prioritize **Availability + Partition Tolerance (AP)** with *eventual consistency*:  
+- Cassandra writes to 3 nodes, waits for 2 acknowledgments.  
+- Reads from 3 nodes, returns the latest timestamp.  
+
+```mermaid
+flowchart LR
+    A[Write] --> B[Write to 3 Nodes]
+    B --> C[Wait for 2 Acks]
+    D[Read] --> E[Read from 3 Nodes]
+    E --> F[Return Latest Timestamp]
+```  
+
+
+#### Hybrid Deployments  
+Combine strategies based on needs:  
+- Small apps: Single database.  
+- High read traffic: Master-slave replication.  
+- Large datasets: Sharding + replication.  
+- Unstructured data: NoSQL for scale, SQL for transactions.  
+
+
+#### Key Takeaway: Tradeoffs Define Success  
+There’s no “one size fits all” storage solution. Choose based on *access patterns* (read-heavy? write-heavy?), *data volume*, and *consistency requirements*.  
+
+
+### Conclusion: The Art of Scalable System Design  
+Building great systems requires:  
+1. **OCP & Design Patterns**: Make modules extensible without modification.  
+2. **Software Modeling**: Align teams with clear, multi-perspective blueprints.  
+3. **Data Storage Strategies**: Balance replication, sharding, and NoSQL to handle scale.  
+
+Architecture is a **tradeoff art**—understand your business needs, then choose tools that solve *your* problems (not just industry trends). By mastering these pillars, you’ll create systems that evolve gracefully with demand.  
+
+For deeper dives into design patterns, modeling tools, or database optimizations, stay tuned for future posts!  
+
+  
+*Got questions about OCP, modeling, or data scaling? Drop a comment or share your own war stories of refactoring rigid systems!*

@@ -1,0 +1,169 @@
+---
+title: "Mastering eBPF: Troubleshooting, Cloud-Native Adoption, and Practical Tooling"
+date: "2025-05-25"
+tags: ["eBPF", "Linux Kernel", "Cloud-Native", "Troubleshooting", "Observability"]
+series: "eBPF core technologies and actual combat"
+categories: "backend"
+summary: "Dive into eBPF's power for kernel observability, cloud-native troubleshooting, and production-grade tooling. Learn through real-world cases, toolchain insights, and strategies for large-scale environments."
+images:
+  [
+    '/static/images/banners/116.jpeg',
+  ]
+authors: ['default']
+---
+
+In the era of cloud-native architectures and microservices, debugging complex distributed systems feels like searching for a needle in a haystack. Traditional tools often fall short when tracing issues across kernel-space, user-space, and multi-node environments. This is where **eBPF (Extended Berkeley Packet Filter)** shines—a revolutionary technology empowering developers to observe, troubleshoot, and optimize systems without deep kernel expertise.  
+
+In this guide, we’ll explore eBPF through real-world scenarios, tooling best practices, and strategies for scaling eBPF in cloud-native platforms. Whether you’re debugging a mysterious TCP reset in a Kubernetes pod or building observability pipelines, eBPF will become your Swiss Army knife for system diagnostics.  
+
+
+## What is eBPF, and Why Does It Matter?  
+
+eBPF evolved from the classic Berkeley Packet Filter (BPF), transforming from a packet-filtering tool into a universal kernel instrumentation framework. Here’s why it’s a game-changer:  
+
+- **Safe Kernel Execution**: eBPF programs run in a sandboxed VM within the kernel, verified for safety (no crashes or security holes) via a Just-In-Time (JIT) compiler.  
+- **Efficiency**: Execute logic directly in kernel space, avoiding costly user-kernel context switches.  
+- **Flexibility**: Trace kernel functions, system calls, network traffic, and more—without rebooting or loading risky kernel modules.  
+
+Major projects like [Cilium](https://cilium.io) (service mesh), [Katran](https://github.com/facebookincubator/katran) (load balancing), and tools like [BCC](https://github.com/iovisor/bcc) and [bpftrace](https://github.com/iovisor/bpftrace) rely on eBPF to deliver performance and observability at scale.  
+
+
+## Real-World Debugging: Solving a Cloud-Native Network Mystery  
+
+Let’s walk through a common pain point: intermittent TCP connection resets in a Kubernetes environment with Envoy sidecars (service mesh).  
+
+### The Problem: Sporadic TCP RST in Service Mesh  
+A client uploads data to a server pod, but connections occasionally drop. Packet captures show the server pod sends a TCP RST, terminating the connection. Why?  
+
+### eBPF to the Rescue  
+To trace *why* the kernel sent a TCP RST, we hook two key kernel functions: `tcp_v4_send_reset()` and `tcp_send_active_reset()` using eBPF’s `kprobe` (kernel probing). These hooks let us inspect:  
+- The socket state when the RST is sent.  
+- Incoming packet details before the RST.  
+
+#### Key Insights from eBPF Tracing:  
+1. The RST originated from a `TCP_LISTEN` socket (server-side listener).  
+2. The triggering packet bypassed Envoy (the service mesh proxy) and went directly to the server process.  
+
+#### Root Cause: Conntrack and DNAT Gaps  
+In Linux’s `netfilter`/`conntrack` system, out-of-order packets sometimes skip DNAT (Destination NAT) by default (related to the `ip_conntrack_tcp_be_liberal` kernel parameter). This meant traffic intended for Envoy (via iptables DNAT) never reached the proxy, triggering a spurious RST from the server.  
+
+
+### Visualizing the Flow with Mermaid  
+Replace the original image with a flowchart showing traffic flow in a service mesh pod:  
+
+```mermaid
+flowchart LR
+    A[Client] --> B[Node Network]
+    B --> C[Pod Network Namespace]
+    C --> D[iptables DNAT]
+    D --> E[Envoy Sidecar]
+    E --> F[Server Process]
+    G[Out-of-Order Packet] --> C
+    G -. Bypasses DNAT .-> F
+    F --> H[TCP RST Sent]
+    H --> A[Client Connection Drops]
+```  
+
+
+## Tooling for eBPF: From Debugging to Production  
+
+eBPF’s power grows with the right tools. Let’s focus on **bpftrace**—a scriptable tool for rapid troubleshooting—and techniques to find kernel tracepoints.  
+
+
+### Finding Kernel Tracepoints  
+Kernel tracepoints are stable hooks for observing events (e.g., system calls, process creation). To find them:  
+
+1. **DebugFS**: Mount debugfs (`sudo mount -t debugfs debugfs /sys/kernel/debug`) and inspect `/sys/kernel/debug/tracing/events/`.  
+2. **perf**: List events with `sudo perf list`.  
+3. **bpftrace**: The easiest way! Use `bpftrace -l` to list tracepoints (e.g., `sudo bpftrace -l 'tracepoint:syscalls:*execve*'`).  
+
+
+### Case Study: Hunting Short-Lived Processes with bpftrace  
+Short-lived processes (e.g., scripts or binaries that start/exit quickly) are invisible to `top`/`ps`. eBPF tracks them via `execve` system calls.  
+
+#### Step 1: Trace `execve` Entries  
+Use a bpftrace one-liner to log new processes:  
+
+```bash
+sudo bpftrace -e 'tracepoint:syscalls:sys_enter_execve,tracepoint:syscalls:sys_enter_execveat { printf("%-6d %-8s", pid, comm); join(args->argv); }'
+```  
+
+- `tracepoint:syscalls:sys_enter_execve` hooks the start of `execve`.  
+- `pid`/`comm` are bpftrace built-ins (process ID/name).  
+- `join(args->argv)` prints command-line arguments.  
+
+Running `ls` in another terminal outputs:  
+```plain
+157286 zsh     ls --color=tty
+```  
+
+
+### Beyond bpftrace: BCC and libbpf  
+For production-grade eBPF programs:  
+- **BCC**: Python/C framework for complex eBPF logic (used by tools like `tcpconnect`).  
+- **libbpf**: Standalone C library for portable, pre-compiled eBPF programs (requires BTF for CO-RE compatibility).  
+
+
+## Scaling eBPF in Cloud-Native Environments  
+
+eBPF shines in single-node debugging, but cloud-native platforms span thousands of nodes. Let’s explore *vertical* (deep kernel knowledge) and *horizontal* (large-scale tooling) strategies.  
+
+
+### Vertical: Deep Kernel Understanding  
+eBPF programs depend on kernel internals. For example:  
+- **Tracing Mechanisms**: `kprobe` (dynamic function hooks) vs. `tracepoint` (stable kernel events) vs. `raw_tracepoint` (access raw arguments).  
+- **Namespace Awareness**: Containers run in network/PID namespaces—use `task_struct` and `nsproxy` to map events to specific containers.  
+
+#### Example: Tracing `__set_task_comm` (Process Name Changes)  
+Different eBPF program types use different argument structures:  
+
+```c
+// kprobe: arguments are register values (struct pt_regs)
+SEC("kprobe/__set_task_comm")
+int prog_kprobe(struct pt_regs *ctx) { /* Inspect register values */ }
+
+// tracepoint: arguments match the tracepoint's TP_STRUCT__entry
+struct task_rename {
+  __u64 pad;
+  __u32 pid;
+  char oldcomm[16];
+  char newcomm[16];
+  __u16 oom_score_adj;
+};
+SEC("tracepoint/task/task_rename")
+int prog_tracepoint(struct task_rename *ctx) { /* Use pre-defined struct */ }
+
+// raw_tracepoint: arguments are raw tracepoint data (struct bpf_raw_tracepoint_args)
+SEC("raw_tracepoint/task_rename")
+int prog_raw_tracepoint(struct bpf_raw_tracepoint_args *ctx) { /* Access raw tracepoint data */ }
+```  
+
+
+### Horizontal: Large-Scale eBPF Frameworks  
+In production, manual eBPF debugging on every node is unsustainable. Build a framework with:  
+- **Agent**: Runs on each node to execute eBPF programs.  
+- **Controller**: Orchestrates agents, aggregates data.  
+- **UI**: Provides authentication, query interface.  
+
+Tools like [Pixie](https://github.com/pixie-io/pixie) and Cloudflare’s [ebpf_exporter](https://github.com/cloudflare/ebpf_exporter) demonstrate this pattern, combining eBPF with metrics pipelines.  
+
+
+## Learning eBPF: Principles and Practice  
+
+You don’t need to be a kernel developer, but focus on:  
+1. **Core Concepts**: eBPF programs, maps, helper functions.  
+2. **Kernel Mechanics**: Tracing mechanisms, namespace handling, network stack.  
+3. **Hands-On Practice**: Start with bpftrace for quick wins, then graduate to BCC/libbpf.  
+
+
+## Final Thoughts  
+
+eBPF is redefining how we observe and control modern systems. From debugging elusive network issues to building cloud-native observability pipelines, it’s a must-learn for any backend or infrastructure engineer. Start small with bpftrace, dig into kernel internals, and scale with platform-wide tooling—your systems will thank you.  
+
+
+**Next Steps**:  
+- Experiment with bpftrace one-liners (e.g., `bpftrace -e 'tracepoint:syscalls:sys_enter_openat { printf("%s\n", str(args->filename)); }'`).  
+- Explore [eBPF Summit](https://ebpf.io/summit/) talks for real-world use cases.  
+- Dive into [libbpf](https://github.com/libbpf/libbpf) for production-grade programs.  
+
+Now go forth and instrument everything!

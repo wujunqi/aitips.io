@@ -1,0 +1,191 @@
+---
+title: "Mastering Vim: Core Commands, Text Fundamentals, and Real-World Refactoring"
+date: "2025-05-25"
+tags: ["Vim", "Productivity", "Text Editing", "Refactoring"]
+series: "Vim's Practical Skills"
+categories: "product"
+summary: "Dive into Vim's essential commands, text handling principles, and a hands-on code refactoring workflow to boost your development efficiency."
+images: ["/static/images/banners/38.jpeg"]
+authors: ["default"]
+---
+
+# Mastering Vim: Core Commands, Text Fundamentals, and Real-World Refactoring  
+
+Vim is often hailed as the "editor of the gods" for its unparalleled efficiency and customization. This guide merges three key lessons to help you master Vim’s core commands, understand how Vim handles text, and apply these skills to real-world code refactoring.  
+
+
+## Part 1: Core Vim Commands for Efficiency  
+
+Vim’s power lies in its **modal editing** and precise commands. Let’s break down the essential commands for navigation, text manipulation, and repetition.  
+
+
+### 1.1 Cursor Movement: Beyond Arrows  
+
+Vim’s original cursor keys (`h`, `j`, `k`, `l`) map to left, down, up, right—no need to move your fingers from the home row! But Vim offers far more:  
+
+- **Word-wise navigation**:  
+  - `w`/`b`: Jump forward/backward by "small words" (alphanumeric + underscore).  
+  - `W`/`B`: Jump by "big words" (any non-whitespace).  
+  - *Example*: In `if (frame->fr_child != NULL)`, `t)` jumps to the `)` (use `f)` to include the `)`).  
+
+- **Sentence/Paragraph navigation**:  
+  - `(`/`)`: Move to the start/end of the current sentence.  
+  - `{`/`}`: Move to the start/end of the current paragraph (ideal for prose or code with blank lines).  
+
+- **File-wide navigation**:  
+  - `gg`: Jump to the first line.  
+  - `G`: Jump to the last line.  
+  - `nG`: Jump to line `n` (e.g., `5G` for line 5).  
+
+
+### 1.2 Text Modification: Edit Faster  
+
+Vim’s `c` (change), `d` (delete), and `s` (substitute) commands transform how you edit. Pair them with movements for precision:  
+
+- **Delete & Change**:  
+  - `d{motion}`: Delete text matched by `{motion}` (e.g., `dw` deletes a word).  
+  - `c{motion}`: Delete then enter insert mode (e.g., `cw` changes a word).  
+  - Shortcuts: `dd` (delete line), `cc` (change line), `D` (delete to end of line), `C` (change to end of line).  
+
+- **Insert Modes**:  
+  - `i`/`a`: Insert before/after the cursor.  
+  - `I`/`A`: Insert at start/end of the line.  
+  - `o`/`O`: Insert a new line below/above.  
+
+- **Replace Mode**:  
+  - `r{char}`: Replace the current character.  
+  - `R`: Enter replace mode (overwrite characters until `<Esc>`).  
+
+
+### 1.3 Text Objects: Edit in Blocks  
+
+Text objects let you operate on *logical blocks* (words, quotes, parentheses) with `a` (around) and `i` (inner). This is Vim’s superpower for code editing:  
+
+```mermaid
+flowchart LR
+    A[Original: if (message == "sesame open")] --> B[diw → Delete inner word: "sesame" → if (message == " open")]
+    A --> C[daw → Delete around word: "sesame " → if (message == "open")]
+    A --> D[di" → Delete inner quotes: "sesame open" → if (message == "")]
+    A --> E[da" → Delete around quotes: "sesame open" → if (message ==)]
+    A --> F[di( → Delete inner parens: "message == "sesame open"" → if ()]
+    A --> G[da( → Delete around parens: "(message == "sesame open")" → if ]
+```  
+
+**Common text objects**:  
+- `aw`/`iw` (word)  
+- `a"/`/`i"/` (quotes)  
+- `a(/`/`i(/` (parentheses)  
+- `a{/`/`i{/` (braces, for C-like languages)  
+- `at`/`it` (HTML/XML tags, with plugins like `vim-textobj-htmltag`)  
+
+
+### 1.4 Repetition: Do More with Less  
+
+Vim’s repetition commands turn one-off actions into workflows:  
+- `.`: Repeat the last *change* command (e.g., after `cwnew`, `.` repeats the word change).  
+- `;`/`,` : Repeat the last `f`/`t` (find/till) command (forward/backward).  
+- `n`/`N`: Repeat the last search (`/` or `?`, forward/backward).  
+
+
+## Part 2: Understanding Text in Vim  
+
+Vim excels at editing *text files*, but what defines "text"? Let’s clarify encoding, line endings, and formatting.  
+
+
+### 2.1 Text vs. Binary Files  
+
+A text file uses **line endings** (EOL) to separate lines and can be converted to human-readable characters via encoding. Binary files lack EOL structure and contain non-text data (e.g., images).  
+
+Vim handles text best, but can edit binaries with:  
+- `vim -b <file>`: Open in binary mode (no encoding conversions).  
+- `:%!xxd`/`:%!xxd -r`: Convert to/from hex for binary editing.  
+
+
+### 2.2 Encoding: ASCII, UTF-8, and Beyond  
+
+Computers store text as bytes; *encoding* maps bytes to characters:  
+- **ASCII**: 128 characters (A-Z, 0-9, control chars like `LF`/`CR`).  
+- **Extended Encodings**: ISO-8859-1 (Latin-1), GBK (Chinese), Big5 (Traditional Chinese) use 1–2 bytes but lack universal support.  
+- **UTF-8**: The modern standard—backward-compatible with ASCII, supports all Unicode characters (1–4 bytes).  
+
+Vim uses `encoding=utf-8` internally. Use `fileencodings` to auto-detect file encodings on read, and `fileencoding` to set the encoding for writing.  
+
+
+### 2.3 Line Endings: Unix vs. DOS  
+
+Line endings differ by OS:  
+- **Unix**: `LF` (ASCII 10, `\n`).  
+- **DOS/Windows**: `CRLF` (ASCII 13 + 10, `\r\n`).  
+
+Vim’s `fileformats` (default: `unix,dos`) auto-detects line endings. Fix mixed line endings with:  
+- `:e ++ff=dos`: Force DOS line endings.  
+- `:%s/\r$//`: Remove extra `CR` characters.  
+
+
+### 2.4 Text Wrapping and Formatting  
+
+Vim’s `textwidth` (default `0`) sets the maximum line width. Use `gq{motion}` to reflow text (e.g., `gqq` reflows the current line). For Chinese/Japanese text, enable `formatoptions+=m` to handle multi-byte characters.  
+
+
+## Part 3: Real-World Code Refactoring with Vim  
+
+Let’s apply Vim’s commands to refactor a C++ project—skills that work for any language.  
+
+
+### 3.1 Project Setup  
+
+Clone the example repo and check out a specific commit:  
+```bash
+git clone --recurse-submodules --shallow-submodules https://github.com/adah1972/geek_time_cpp.git
+cd geek_time_cpp
+git checkout 632b067  # Ensure code matches our example
+```  
+
+
+### 3.2 Renaming a Class Template  
+
+We’ll rename `smart_ptr` to `gt::shared_ptr` (to avoid STL conflicts):  
+
+1. **Open the header file**: Use `:Files` (with `fzf.vim`) to find `smart_ptr.h`.  
+2. **Replace the class name**:  
+   - Search for `smart_ptr` with `*`, then run `:%s/<C-R>//shared_ptr/g` (use search register for precision).  
+   - Add `namespace gt {` before the class and `} // namespace gt` after.  
+3. **Rename the file**: `:Rename shared_ptr.h` (with `vim-eunuch`).  
+4. **Update usages**: Use `:grep -R "\<smart_ptr\>" .` to find all references. Replace with `gt::shared_ptr` using `cw` + `.` (repeat last change).  
+
+
+### 3.3 Compile and Debug  
+
+Configure Vim for async builds (e.g., `cmake`):  
+```vim
+set makeprg=cmake\ --build\ .\ -j  " Async build with CMake
+set errorformat=\ %#%f(%l\\\,%c):\ %m  " Parse Visual Studio-style errors
+```  
+
+Use `<F5>` to build, and fix errors (like missing `gt::` on `dynamic_pointer_cast`).  
+
+
+### 3.4 Add Debug Statements with Macros  
+
+Record a macro to add debug prints to `shared_ptr.h`:  
+1. Position cursor on a `delete` line.  
+2. Record with `qaxxPv$hS"gvS)iputs<Esc>l%a;<Esc>q` (copy line, wrap in `puts()`).  
+3. Repeat with `@@` on other lines.  
+
+
+### 3.5 Adjust Test Cases  
+
+In `test02_shared_ptr.cpp`, modify a condition check:  
+- Use `ci{` to edit inside curly braces.  
+- Replace `ptr1 is not empty` with:  
+  ```c++
+  printf("ptr1 %s ptr2\n", ptr1 == ptr2 ? "==" : "!=");
+  ```  
+
+
+## Final Thoughts  
+
+Vim’s learning curve rewards you with speed and precision. By mastering core commands, understanding text handling, and practicing real-world workflows, you’ll transform how you write and refactor code. Start small—focus on text objects and repetition—and watch your efficiency soar.  
+
+
+*For more Vim tips, explore the `vimrc` configurations and experiment with plugins like `fzf.vim`, `tagbar`, and `vim-eunuch` to supercharge your setup.*

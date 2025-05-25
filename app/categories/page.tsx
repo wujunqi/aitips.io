@@ -1,11 +1,13 @@
-import { genPageMetadata } from 'app/seo'
 import { allBlogs } from 'contentlayer/generated'
 import { Container } from '~/components/ui/container'
 import { PageHeader } from '~/components/ui/page-header'
 import Link from 'next/link'
 import { GrowingUnderline } from '~/components/ui/growing-underline'
 
-export let metadata = genPageMetadata({ title: '文章分类' })
+export const metadata = {
+  title: '文章分类',
+  description: '按照不同的技术领域和主题浏览所有文章',
+}
 
 export default function CategoriesPage() {
   // 获取所有博客文章的分类
@@ -63,4 +65,4 @@ export default function CategoriesPage() {
       </div>
     </Container>
   )
-}
+} 

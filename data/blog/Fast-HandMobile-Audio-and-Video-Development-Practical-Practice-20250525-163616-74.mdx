@@ -1,0 +1,259 @@
+---
+title: "Mastering Mobile Video: Rendering, Encoding, and Playback with OpenGL ES and FFmpeg"
+date: "2024-09-25"
+tags: ["mobile", "opengl-es", "ffmpeg", "video-encoding", "video-player"]
+series: "Fast Hand·Mobile Audio and Video Development Practical Practice"
+categories: "mobile"
+summary: "Learn how to implement mobile video rendering with OpenGL ES, software H.264 encoding using FFmpeg/libx264, and core video player modules (decoding, audio/video output) with platform-specific optimizations."
+images:
+  [
+    "/static/images/banners/75.jpeg",
+  ]
+authors: ["default"]
+---
+
+# Mastering Mobile Video: Rendering, Encoding, and Playback with OpenGL ES and FFmpeg  
+
+Mobile video development demands expertise across rendering, encoding, and playback. In this guide, we’ll explore three critical areas: **OpenGL ES-based video rendering**, **software H.264 encoding with FFmpeg/libx264**, and **building core video player modules** (decoding, audio output, video output). Let’s break down each component with practical code and architectural insights.  
+
+
+## Part 1: OpenGL ES for Video Rendering  
+
+OpenGL ES is a cornerstone for efficient mobile video rendering. We’ll cover shader programming, texture management, and rendering pipelines.  
+
+
+### 1.1 GLSL: The Shading Language of OpenGL ES  
+GLSL (OpenGL Shading Language) drives the vertex and fragment shaders that process geometry and pixels. Let’s explore its core concepts:  
+
+
+#### Data Types & Modifiers  
+GLSL syntax mirrors C but includes specialized types for shader workloads:  
+- **Basic Types**: `int`, `float`, `bool` (similar to C).  
+- **Vectors (`vec`)**: Group values (e.g., `vec4 position` for 3D vertex coordinates + w-component).  
+- **Matrices (`mat`)**: Transform vertices (e.g., `mat4 colorMatrix` for color manipulation).  
+- **Textures (`sampler2D`)**: Access texture data in fragment shaders.  
+- **Varying Variables**: Pass data between vertex and fragment shaders (e.g., `varying vec2 v_texcoord` for texture coordinates).  
+
+```glsl
+// Vertex Shader: Pass texture coordinates to fragment shader
+attribute vec2 texcoord;
+varying vec2 v_texcoord;
+void main() {
+  v_texcoord = texcoord;  // Pass texture coords to fragment shader
+  gl_Position = position; // Built-in: Set final vertex position
+}
+
+// Fragment Shader: Sample texture data
+varying vec2 v_texcoord;
+uniform sampler2D texSampler;
+void main() {
+  gl_FragColor = texture2D(texSampler, v_texcoord); // Built-in: Sample texture
+}
+```  
+
+
+#### Built-in Functions & Control Flow  
+GLSL includes built-in functions for math, texture sampling, and more (e.g., `texture2D()` for 2D texture lookup). Control flow (`if`, `for`, `while`) works identically to C, enabling conditional logic and loops in shaders.  
+
+
+### 1.2 Texture Management in OpenGL ES  
+Textures represent image or video data. Here’s how to manage their lifecycle:  
+
+
+#### Texture Coordinates  
+OpenGL ES uses a texture coordinate system (`S`/`T` axes) where `(0,0)` is the **bottom-left** and `(1,1)` is the **top-right**. This differs from typical screen coordinates (top-left origin), so coordinate conversion is critical for correct rendering.  
+
+
+#### Texture Lifecycle: Create → Bind → Configure → Upload → Destroy  
+1. **Create**: Generate a texture ID with `glGenTextures()`.  
+   ```cpp
+   GLuint texId;
+   glGenTextures(1, &texId); // Create 1 texture, store ID in texId
+   ```  
+
+2. **Bind**: Target the texture for subsequent operations with `glBindTexture()`.  
+   ```cpp
+   glBindTexture(GL_TEXTURE_2D, texId); // Operate on texId
+   ```  
+
+3. **Configure**: Set filtering (scaling) and wrapping (edge behavior) rules.  
+   ```cpp
+   // Smooth scaling (bilinear filtering)
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+   // Clamp texture edges (no repetition)
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+   ```  
+
+4. **Upload**: Send pixel data to the GPU with `glTexImage2D()`.  
+   ```cpp
+   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, 
+                GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+   ```  
+
+5. **Destroy**: Free GPU memory with `glDeleteTextures()`.  
+   ```cpp
+   glDeleteTextures(1, &texId); // Clean up texId
+   ```  
+
+
+### 1.3 Rendering Textures to the Screen  
+To render a texture, use a shader program (`GLProgram`) with vertex and fragment shaders. Key steps:  
+
+1. **Create & Compile Shaders**: Write vertex/fragment shaders and compile them.  
+2. **Link Shaders into a Program**: Attach shaders to a `GLProgram` and link.  
+3. **Set Vertex/Texture Coordinates**: Use `glVertexAttribPointer()` to pass geometry and texture data.  
+4. **Bind Texture**: Activate the texture unit and bind the texture.  
+5. **Draw**: Call `glDrawArrays()` to render the texture.  
+
+```cpp
+// Simplified rendering workflow
+glUseProgram(mGLProgId); // Use the shader program
+
+// Set vertex coordinates
+GLfloat vertices[] = { -1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f };
+glVertexAttribPointer(mGLVertexCoords, 2, GL_FLOAT, 0, 0, vertices);
+glEnableVertexAttribArray(mGLVertexCoords);
+
+// Set texture coordinates (adjust for coordinate system differences)
+GLfloat texCoords[] = { 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+glVertexAttribPointer(mGLTextureCoords, 2, GL_FLOAT, 0, 0, texCoords);
+glEnableVertexAttribArray(mGLTextureCoords);
+
+// Bind texture
+glActiveTexture(GL_TEXTURE0);
+glBindTexture(GL_TEXTURE_2D, texId);
+glUniform1i(mGLUniformTexture, 0); // Pass texture unit to shader
+
+// Draw the texture
+glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+```  
+
+
+## Part 2: Software H.264 Encoding with FFmpeg  
+
+Encoding camera-fed YUV data into H.264 requires a performance-aware architecture. We use FFmpeg with libx264 for software encoding.  
+
+
+### 2.1 Encoder Adapter Architecture  
+We abstract an `VideoEncoderAdapter` interface to support both software and hardware encoders. Key methods:  
+- `init()`: Configure output path, resolution, bitrate, and framerate.  
+- `createEncoder()`: Initialize the encoder (e.g., libx264) and OpenGL context for texture access.  
+- `encode()`: Process frames.  
+- `destroyEncoder()`: Clean up resources.  
+
+
+### 2.2 Software Encoder Workflow  
+The `SoftEncoderAdapter` uses **two threads + a thread-safe queue** to avoid blocking the camera preview thread:  
+
+```mermaid
+flowchart LR
+    A[Camera Texture] --> B[Texture Copy Thread&lt;br /&gt;(GPU → CPU, YUV Format)]
+    B --> C[VideoFrameQueue&lt;br /&gt;(Thread-Safe Storage)]
+    C --> D[Encoding Thread&lt;br /&gt;(FFmpeg/libx264 → H264 File)]
+```  
+
+- **Texture Copy Thread**: Copies GPU texture (from camera preview) to CPU memory as YUV data.  
+- **Encoding Thread**: Reads YUV data from the queue and encodes it to H.264 using FFmpeg/libx264.  
+
+
+### 2.3 FFmpeg + libx264 Implementation  
+1. **Initialize the Encoder**:  
+   ```cpp
+   AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_H264);
+   AVCodecContext* ctx = avcodec_alloc_context3(codec);
+   ctx->width = width;
+   ctx->height = height;
+   ctx->bit_rate = videoBitRate;
+   ctx->framerate = {frameRate, 1}; // Framerate as rational number
+   avcodec_open2(ctx, codec, NULL); // Open the encoder
+   ```  
+
+2. **Encode Frames**: Convert YUV data to H.264 and write to file:  
+   ```cpp
+   int encode(VideoFrame* frame) {
+     AVFrame* avFrame = convertYUVToAVFrame(frame); // Convert to AVFrame
+     AVPacket pkt;
+     av_init_packet(&pkt);
+     
+     int got_packet = 0;
+     int ret = avcodec_encode_video2(ctx, &pkt, avFrame, &got_packet);
+     if (ret >= 0 && got_packet) {
+       fwrite(pkt.data, 1, pkt.size, h264File); // Write H.264 data to file
+       av_packet_unref(&pkt); // Clean up packet
+     }
+     return ret;
+   }
+   ```  
+
+
+## Part 3: Building Video Player Core Modules  
+
+A video player relies on decoding, audio output, and video output modules. We use FFmpeg for decoding and platform-specific APIs for playback.  
+
+
+### 3.1 Decoding Module with FFmpeg  
+The `VideoDecoder` class handles media decoding:  
+
+```mermaid
+flowchart TB
+    A[Open Input&lt;br /&gt;(avformat_open_input)] --> B[Find Streams&lt;br /&gt;(avformat_find_stream_info)]
+    B --> C[Open Decoders&lt;br /&gt;(avcodec_find_decoder)]
+    C --> D[Read Packets&lt;br /&gt;(av_read_frame)]
+    D --> E[Decode Frames&lt;br /&gt;(avcodec_send_packet/avcodec_receive_frame)]
+    E --> F[Convert Formats&lt;br /&gt;(libswresample/libswscale)]
+    F --> G[Release Resources&lt;br /&gt;(avcodec_close/avformat_close_input)]
+```  
+
+- **Open Input**: Connect to local/network media and extract stream info.  
+- **Decode Frames**: Read packets, decode to YUV (video) or PCM (audio), and convert formats.  
+- **Release Resources**: Clean up FFmpeg contexts.  
+
+
+### 3.2 Audio Output Modules  
+- **Android (OpenSL ES)**: Use buffer queues and callbacks to feed PCM data.  
+  ```cpp
+  // OpenSL ES callback to fill audio buffer
+  SLresult enqueueBuffer(SLAndroidSimpleBufferQueueItf bufferQueue, void* ctx) {
+    AudioOutput* output = (AudioOutput*)ctx;
+    output->fillBuffer(buffer, size); // Fill PCM data into buffer
+    (*bufferQueue)->Enqueue(bufferQueue, buffer, size); // Submit to OpenSL ES
+  }
+  ```  
+
+- **iOS (AudioUnit)**: Use `AUGraph` with a convert node to handle format conversion and callbacks.  
+
+
+### 3.3 Video Output Modules  
+- **Android/iOS (OpenGL ES)**: Render YUV frames using shaders. Convert YUV to RGBA in the fragment shader:  
+
+```glsl
+// Fragment Shader: YUV to RGBA Conversion
+uniform sampler2D s_texture_y;
+uniform sampler2D s_texture_u;
+uniform sampler2D s_texture_v;
+
+void main() {
+  float y = texture2D(s_texture_y, texCoords).r;
+  float u = texture2D(s_texture_u, texCoords).r - 0.5;
+  float v = texture2D(s_texture_v, texCoords).r - 0.5;
+  
+  // YUV to RGBA conversion formula
+  float r = y + 1.402 * v;
+  float g = y - 0.344 * u - 0.714 * v;
+  float b = y + 1.772 * u;
+  
+  gl_FragColor = vec4(r, g, b, 1.0);
+}
+```  
+
+
+## Summary  
+
+Mobile video development integrates three pillars:  
+1. **Rendering**: OpenGL ES enables efficient texture rendering with GLSL shaders.  
+2. **Encoding**: FFmpeg + libx264 power software H.264 encoding with thread-safe pipelines.  
+3. **Playback**: FFmpeg decodes media, while platform-specific APIs (OpenSL ES, AudioUnit, OpenGL ES) handle audio/video output.  
+
+By mastering these components, you’ll build performant mobile video apps. Stay tuned for advanced topics like hardware encoding, sync, and cross-platform optimization!

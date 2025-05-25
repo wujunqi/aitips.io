@@ -19,6 +19,8 @@ import { sortPosts } from './utils/misc'
 import { remarkCodeTitles } from './utils/remark-code-titles'
 import { remarkExtractFrontmatter } from './utils/remark-extract-frontmatter'
 import { remarkImgToJsx } from './utils/remark-img-to-jsx'
+import { remarkMdxFixes } from './utils/remark-mdx-fixes'
+import { remarkPreprocessContent } from './utils/remark-preprocess-content'
 import { remarkMermaidPlugin } from './utils/remark-mermaid'
 import { extractTocHeadings } from './utils/remark-toc-headings'
 
@@ -95,8 +97,8 @@ export let Blog = defineDocumentType(() => ({
     title: { type: 'string', required: true },
     date: { type: 'date', required: true },
     tags: { type: 'list', of: { type: 'string' }, default: [] },
-    categories: { type: 'string' },
     series: { type: 'string' },
+    categories: { type: 'string' },
     lastmod: { type: 'date' },
     draft: { type: 'boolean' },
     summary: { type: 'string' },
@@ -186,12 +188,14 @@ export default makeSource({
     cwd: process.cwd(),
     remarkPlugins: [
       remarkExtractFrontmatter,
+      remarkPreprocessContent, // 内容预处理，必须最先执行
+      remarkMdxFixes, // 修复MDX解析错误
       remarkGfm,
       remarkCodeTitles,
       remarkMath,
       remarkImgToJsx,
-      remarkAlert,
       remarkMermaidPlugin,
+      remarkAlert,
     ],
     rehypePlugins: [
       rehypeSlug,

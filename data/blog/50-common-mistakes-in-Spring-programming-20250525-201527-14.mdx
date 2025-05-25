@@ -1,0 +1,361 @@
+---
+title: '5 Critical Spring Pitfalls: Filters, Headers, and AOP Demystified'
+date: '2025-05-25'
+tags: ['Spring', 'Filter', 'HTTP Header', 'AOP', 'Common Mistakes']
+series: "50 common mistakes in Spring programming"
+categories: "backend"
+summary: 'Learn to resolve 5 critical errors in Spring Filters, HTTP Headers, and AOP with real-world examples, code analysis, and production-ready fixes for North American developers.'
+images:
+  [
+    '/static/images/banners/20.jpeg',
+  ]
+authors: ['default']
+---
+
+# 5 Critical Spring Pitfalls: Filters, Headers, and AOP Demystified  
+Spring is the backbone of enterprise Java development, but its flexibility often hides subtle pitfalls. In this guide, we dissect **5 high-impact mistakes** across three core areas—**Servlet Filters**, **HTTP Headers**, and **AOP**—with actionable solutions tailored for production systems.  
+
+
+## Part 1: Servlet Filter Pitfalls  
+Filters handle cross-cutting concerns like logging, auth, and performance monitoring. Let’s tackle two common Filter missteps.  
+
+
+### Case 1: @WebFilter Beans Fail Dependency Injection  
+Imagine building a `TimeCostFilter` to track API latency:  
+
+```java
+@WebFilter // Servlet spec annotation, not Spring’s
+@Slf4j
+public class TimeCostFilter implements Filter {
+    public TimeCostFilter() {
+        System.out.println("Filter constructed");
+    }
+
+    @Override
+    public void doFilter(ServletRequest req, ServletResponse res, FilterChain chain) throws IOException, ServletException {
+        log.info("Start measuring latency");
+        long start = System.currentTimeMillis();
+        chain.doFilter(req, res);
+        System.out.println("Execution time: " + (System.currentTimeMillis() - start) + " ms");
+    }
+}
+```  
+
+To activate `@WebFilter`, you add `@ServletComponentScan` to your app:  
+
+```java
+@SpringBootApplication
+@ServletComponentScan
+public class Application {
+    public static void main(String[] args) {
+        SpringApplication.run(Application.class, args);
+    }
+}
+```  
+
+**Problem**: Injecting `TimeCostFilter` into a `MetricsService` with `@Autowired` throws a *"bean not found"* error.  
+
+
+#### Why It Fails  
+`@WebFilter` is a **Servlet specification** annotation (not Spring’s). Spring Boot wraps `@WebFilter`-marked classes into `FilterRegistrationBean`, so `TimeCostFilter` itself is **not a Spring-managed bean**—it exists as an *inner bean* inside `FilterRegistrationBean`.  
+
+```mermaid
+flowchart LR
+    A[Define @WebFilter Class] --> B[ServletComponentScan Processes Annotation]
+    B --> C[Create FilterRegistrationBean]
+    C --> D[Inner Bean: TimeCostFilter]
+    D --> E[FilterRegistrationBean Registered as Spring Bean]
+```  
+
+
+#### Fix  
+Inject `FilterRegistrationBean` (not the Filter class) and use `@Qualifier` with the fully qualified class name:  
+
+```java
+@Service
+public class MetricsService {
+    @Autowired
+    @Qualifier("com.example.filter.TimeCostFilter") // Use full class name
+    FilterRegistrationBean timeCostFilter;
+}
+```  
+
+
+### Case 2: Accidental Multiple `doFilter()` Calls  
+Consider a `DemoFilter` that mishandles the FilterChain:  
+
+```java
+@Component
+public class DemoFilter implements Filter {
+    @Override
+    public void doFilter(ServletRequest req, ServletResponse res, FilterChain chain) throws IOException, ServletException {
+        try {
+            System.out.println("Filter processing (simulate error)");
+            throw new RuntimeException();
+        } catch (Exception e) {
+            chain.doFilter(req, res); // First call
+        }
+        chain.doFilter(req, res); // Second call
+    }
+}
+```  
+
+**Problem**: The controller method executes *twice* because `doFilter()` is called multiple times.  
+
+
+#### Why It Happens  
+Filters use the **Chain of Responsibility pattern**. `FilterChain.doFilter()` triggers the *next* filter (or the servlet) in the chain. Calling it multiple times repeats the entire chain.  
+
+```mermaid
+flowchart TB
+    A[Incoming Request] --> B[Filter 1: doFilter()]
+    B --> C[Filter 2: doFilter()]
+    C --> D[Servlet: service()]
+    D --> E[Response]
+    %% Multiple doFilter() calls repeat A->D
+```  
+
+
+#### Fix  
+Ensure `doFilter()` is called **exactly once** per request:  
+
+```java
+@Component
+public class DemoFilter implements Filter {
+    @Override
+    public void doFilter(ServletRequest req, ServletResponse res, FilterChain chain) throws IOException, ServletException {
+        try {
+            System.out.println("Filter processing (simulate error)");
+            throw new RuntimeException();
+        } catch (Exception e) {
+            // Handle error (no chain.doFilter() here)
+        }
+        chain.doFilter(req, res); // Single call to proceed
+    }
+}
+```  
+
+
+## Part 2: HTTP Header Pitfalls  
+Headers carry metadata like auth tokens, content types, and caching directives. Let’s resolve three header-related blunders.  
+
+
+### Case 1: Using `Map` for Multi-Value Headers  
+To collect all headers, you might use a `Map`:  
+
+```java
+@RequestMapping("/hi1")
+public String hi1(@RequestHeader Map&lt;String, String&gt; headers) {
+    return headers.toString();
+}
+```  
+
+**Problem**: A request with duplicate headers (e.g., `myheader: h1` and `myheader: h2`) only returns *one* value for `myheader`.  
+
+
+#### Why It Fails  
+`Map&lt;String, String&gt;` can’t store multiple values per key. Spring’s `RequestHeaderMapMethodArgumentResolver`—which handles `Map` injection—only captures the *first* value of a multi-value header.  
+
+
+#### Fix  
+Use `MultiValueMap` or `HttpHeaders` (a specialized `MultiValueMap` for headers):  
+
+```java
+// Option 1: MultiValueMap (general purpose)
+@RequestMapping("/hi1")
+public String hi1(@RequestHeader MultiValueMap&lt;String, String&gt; headers) {
+    return headers.toString(); // Returns all values
+}
+
+// Option 2: HttpHeaders (recommended for headers)
+@RequestMapping("/hi1")
+public String hi1(@RequestHeader HttpHeaders headers) {
+    return headers.toString(); // Built-in helper methods for headers
+}
+```  
+
+
+### Case 2: Case Sensitivity Assumptions  
+HTTP headers are case-insensitive, but **not all Spring APIs respect this**. For example:  
+
+```java
+@RequestMapping("/hi2")
+public String hi2(
+    @RequestHeader("MyHeader") String value, 
+    @RequestHeader Map&lt;String, String&gt; headers
+) {
+    return value + " vs " + headers.get("MyHeader"); // Headers.get() is case-sensitive!
+}
+```  
+
+**Problem**: The `Map` returns `null` for `"MyHeader"` if the request uses `"myheader"`.  
+
+
+#### Why It Fails  
+- `@RequestHeader("MyHeader")` is case-insensitive (Spring uses case-insensitive lookups).  
+- `Map&lt;String, String&gt;` stores headers *exactly* as they appear in the request (no case normalization).  
+
+
+#### Fix  
+Use `HttpHeaders` (case-insensitive) or standardize header case:  
+
+```java
+@RequestMapping("/hi2")
+public String hi2(
+    @RequestHeader("MyHeader") String value, 
+    @RequestHeader HttpHeaders headers
+) {
+    return value + " vs " + headers.get("MyHeader"); // HttpHeaders is case-insensitive
+}
+```  
+
+
+### Case 3: Forcing `Content-Type` in Responses  
+Trying to set `Content-Type` directly via `HttpServletResponse`:  
+
+```java
+@RequestMapping("/hi3")
+public String hi3(HttpServletResponse res) {
+    res.addHeader(HttpHeaders.CONTENT_TYPE, "application/json");
+    return "ok";
+}
+```  
+
+**Problem**: The response still has `Content-Type: text/plain;charset=UTF-8`.  
+
+
+#### Why It Fails  
+Spring’s `HttpMessageConverter` (e.g., `StringHttpMessageConverter`) *overrides* `Content-Type` based on the response body and configured converters. Manual `Content-Type` settings don’t bypass this.  
+
+
+#### Fix  
+Use `produces` to enforce the media type:  
+
+```java
+@RequestMapping(
+    value = "/hi3", 
+    produces = MediaType.APPLICATION_JSON_VALUE
+)
+public String hi3() {
+    return "ok"; // Spring sets Content-Type: application/json
+}
+```  
+
+
+## Part 3: AOP Pitfalls  
+AOP simplifies cross-cutting logic, but misconfigured advice order causes unexpected behavior.  
+
+
+### Case 1: Mixed Advice Types (Around, Before)  
+An `@Aspect` class with `@Before` (auth) and `@Around` (performance) advice:  
+
+```java
+@Aspect
+@Service
+public class AopConfig {
+    @Before("execution(* ElectricService.charge())")
+    public void checkAuthority() throws InterruptedException {
+        System.out.println("Validating authority");
+        Thread.sleep(1000); // Simulate auth delay
+    }
+
+    @Around("execution(* ElectricService.charge())")
+    public void recordPerformance(ProceedingJoinPoint pjp) throws Throwable {
+        long start = System.currentTimeMillis();
+        pjp.proceed();
+        System.out.println("Time cost: " + (System.currentTimeMillis() - start));
+    }
+}
+```  
+
+**Problem**: The `@Around` advice includes the `@Before` delay in its timing.  
+
+
+#### Why It Happens  
+Spring orders advice by **type priority**: `Around` → `Before` → `After` → `AfterReturning` → `AfterThrowing`. Thus, `@Around` runs *before* `@Before`, so its timing includes the auth check.  
+
+```mermaid
+sequenceDiagram
+    participant Around
+    participant Before
+    participant TargetMethod
+    Around->>Around: Start timer
+    Around->>Before: Invoke @Before advice
+    Before->>TargetMethod: Run charge()
+    TargetMethod->>Around: Return to @Around
+    Around->>Around: Stop timer
+```  
+
+
+#### Fix  
+Isolate the target method. Split `charge()` into `charge()` (wraps auth) and `doCharge()` (business logic):  
+
+```java
+@Service
+public class ElectricService {
+    public void charge() {
+        doCharge(); // @Before advice applies to charge()
+    }
+
+    public void doCharge() { // @Around advice applies to doCharge()
+        System.out.println("Electric charging...");
+    }
+}
+
+@Aspect
+@Service
+public class AopConfig {
+    @Before("execution(* ElectricService.charge())")
+    public void checkAuthority() { /* Auth logic */ }
+
+    @Around("execution(* ElectricService.doCharge())")
+    public void recordPerformance(ProceedingJoinPoint pjp) { /* Performance logic */ }
+}
+```  
+
+
+### Case 2: Same-Type Advice Order  
+Two `@Before` advices for the same method:  
+
+```java
+@Aspect
+@Service
+public class AopConfig {
+    @Before("execution(* ElectricService.charge())")
+    public void logBefore(JoinPoint pjp) {
+        System.out.println("Entering " + pjp.getSignature());
+    }
+
+    @Before("execution(* ElectricService.charge())")
+    public void validateAuth() {
+        throw new RuntimeException("Auth failed");
+    }
+}
+```  
+
+**Problem**: `logBefore()` runs *before* `validateAuth()`, so the log prints even though auth fails.  
+
+
+#### Why It Happens  
+For same-type advice, Spring orders methods by **method name (lexicographical order)**. Here, `logBefore()` comes before `validateAuth()` alphabetically.  
+
+
+#### Fix  
+Rename methods to control execution order. For example, prefix with numbers:  
+
+```java
+@Before("execution(* ElectricService.charge())")
+public void 1_validateAuth() { /* Auth first */ }
+
+@Before("execution(* ElectricService.charge())")
+public void 2_logBefore() { /* Log after auth */ }
+```  
+
+
+## Key Takeaways  
+- **Filters**: `@WebFilter` isn’t a Spring bean (inject `FilterRegistrationBean`); never call `doFilter()` multiple times.  
+- **Headers**: Use `MultiValueMap`/`HttpHeaders` for multi-value headers; `HttpHeaders` is case-insensitive; use `produces` to set `Content-Type`.  
+- **AOP**: Advice order depends on type (`Around` → `Before` → ...) or method name (for same-type advice).  
+
+
+Avoid these pitfalls to build robust, maintainable Spring applications. Stay tuned for more entries in our *50 Common Spring Mistakes* series!

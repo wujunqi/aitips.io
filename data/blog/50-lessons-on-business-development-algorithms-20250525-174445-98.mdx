@@ -1,0 +1,270 @@
+---
+title: "Algorithmic Insights in Modern Systems: HPACK, Stack, and Routing"
+date: "2024-09-30"
+tags: ["HTTP/2", "STL", "Dijkstra", "Routing", "Huffman Coding"]
+series: "50 lessons on business development algorithms"
+categories: "algorithm"
+summary: "Explore how algorithms power critical systems: HPACK's compression in HTTP/2, STL stack's adapter pattern, and Dijkstra's routing in networks. Learn their design, implementation, and real-world impact."
+images:
+  [
+    "/static/images/banners/54.jpeg",
+  ]
+authors: ["default"]
+---
+
+In modern software systems, algorithms aren’t just theoretical concepts—they’re the engine powering everything from network protocols to data structures. This article dives into three critical areas where algorithms shape real-world technology: **HPACK compression in HTTP/2**, **the stack data structure in C++ STL**, and **Dijkstra’s algorithm for network routing**. Let’s unpack how these algorithms work, why they matter, and how they’re implemented.
+
+
+## 1. HPACK: Supercharging HTTP/2 with Compression Algorithms  
+HTTP is the backbone of web communication, but as applications evolved (think user logins, APIs, and dynamic content), HTTP headers ballooned in size—sometimes even exceeding the request body. HTTP/2 introduced **HPACK** to solve this, using *static tables*, *dynamic tables*, and *Huffman coding* to slash header size by 50% or more.  
+
+
+### Why Compress HTTP Headers?  
+Early HTTP versions (like HTTP/1.1) sent headers as plain text. As web apps added stateful features (e.g., authentication tokens in cookies), headers grew redundant and bloated. Compression became essential to reduce latency and bandwidth use—*without losing data* (so we need **lossless compression**).  
+
+
+### HPACK’s Three Compression Tools  
+HPACK combines three techniques to eliminate redundancy:  
+
+#### 1. Static Table: Predefined Common Headers  
+HTTP/2 defines a static table of 61 frequently used header names (e.g., `:method`, `:authority`) and name-value pairs (e.g., `:method GET`). Instead of sending full strings, HPACK uses *indices* to reference these entries. For example, `:method GET` becomes a single index, drastically reducing size.  
+
+
+#### 2. Dynamic Table: Custom Shared Dictionary  
+Static tables can’t cover all use cases (e.g., app-specific headers like `x-user-id`). HPACK lets clients and servers build a *dynamic table* during a connection. Repeated headers (like long authentication tokens) are added to this shared “dictionary” and referenced by index, avoiding repeated transmission.  
+
+
+#### 3. Huffman Coding: Optimized Character Encoding  
+Even with tables, some headers still have unique characters. Huffman coding compresses these by assigning **shorter codes to frequently used characters** (and longer codes to rare ones). It uses a *prefix code* rule: no code is a prefix of another, so decoding is unambiguous.  
+
+
+### How Huffman Coding Works (with Huffman Trees)  
+Huffman coding relies on a *binary tree* where:  
+- Leaf nodes represent characters.  
+- Paths from root to leaf represent codes (left = `0`, right = `1`).  
+- Frequently used characters sit closer to the root (shorter codes).  
+
+#### Example: Building a Huffman Tree  
+Given characters `a-f` with frequencies `5, 9, 12, 13, 16, 45`, the algorithm:  
+1. Starts with each character as a node.  
+2. Repeatedly merges the two smallest nodes into a new parent node (sum of frequencies).  
+3. Stops when one root node remains.  
+
+```mermaid
+flowchart TB
+    A[Nodes: a(5), b(9), c(12), d(13), e(16), f(45)] --> B[Merge a+b → 14]
+    B --> C[Merge c+d → 25]
+    C --> D[Merge 14+e → 30]
+    D --> E[Merge 25+30 → 55]
+    E --> F[Merge 55+f → 100 (Root)]
+```  
+
+The resulting codes (e.g., `f→0`, `e→111`, `a→1100`) minimize total bit length.  
+
+
+### Code: Building a Huffman Tree  
+Here’s a C++ implementation using a min-heap to efficiently merge nodes:  
+
+```cpp
+#include &lt;queue&gt;
+#include <unordered_map>
+#include &lt;string&gt;
+
+struct Node {
+    char ch;
+    int freq;
+    Node* left;
+    Node* right;
+    Node(char c, int f, Node* l, Node* r) : ch(c), freq(f), left(l), right(r) {}
+};
+
+struct CompareNodes {
+    bool operator()(Node* a, Node* b) {
+        return a->freq > b->freq; // Min-heap (smallest on top)
+    }
+};
+
+Node* createNode(char ch, int freq, Node* left, Node* right) {
+    return new Node(ch, freq, left, right);
+}
+
+void buildHuffmanTree(const std::string& text) {
+    std::unordered_map&lt;char, int&gt; freqMap;
+    for (char ch : text) {
+        freqMap[ch]++;
+    }
+
+    std::priority_queue&lt;Node*, std::vector<Node*&gt;, CompareNodes> minHeap;
+    for (const auto& pair : freqMap) {
+        minHeap.push(createNode(pair.first, pair.second, nullptr, nullptr));
+    }
+
+    while (minHeap.size() > 1) {
+        Node* left = minHeap.top(); minHeap.pop();
+        Node* right = minHeap.top(); minHeap.pop();
+        int sumFreq = left->freq + right->freq;
+        minHeap.push(createNode('\0', sumFreq, left, right));
+    }
+
+    Node* root = minHeap.top(); // Root of the Huffman tree
+}
+```  
+
+
+## 2. STL Stack: A Lesson in Adapter Design and Call Stacks  
+The stack is one of the most fundamental data structures, defined by its **LIFO (Last-In-First-Out)** behavior. In C++ STL, `stack` isn’t a standalone container—it’s an *adapter* that repurposes other containers (like `deque`) to expose LIFO operations.  
+
+
+### Stack’s LIFO Behavior  
+A stack only allows `push()` (add to top) and `pop()` (remove from top). Think of an elevator: people enter (push) and exit (pop) from the same door—last in, first out.  
+
+
+### STL Stack: An Adapter Container  
+STL `stack` uses an *adapter pattern*: it wraps an existing container (default: `deque`) and restricts its interface to LIFO operations. For example:  
+
+```cpp
+#include &lt;stack&gt;
+#include <deque>
+
+int main() {
+    std::stack<int> s; // Uses deque<int> as the underlying container
+    s.push(10);
+    s.push(20);
+    s.pop(); // Removes 20 (top)
+    return 0;
+}
+```  
+
+Under the hood, `stack` calls `deque::push_back()` and `deque::pop_back()`, hiding other `deque` methods (like `push_front()`).  
+
+
+### Call Stacks: How Functions Use LIFO  
+In programming, *call stacks* enable function calls. When a function is called, its *execution context* (variables, parameters, return address) is pushed onto a stack. When the function returns, its context is popped. This mirrors the stack’s LIFO behavior.  
+
+#### Example: JavaScript Call Stack (V8 Engine)  
+Consider this code:  
+
+```javascript
+function add(a, b) { return a + b; }
+function avg(a, b) { return add(a, b) / 2; }
+let x = avg(0, 100);
+```  
+
+The call stack evolves as:  
+1. `avg(0, 100)` is pushed.  
+2. `add(0, 100)` is pushed (inside `avg`).  
+3. `add` returns → popped from stack.  
+4. `avg` returns → popped from stack.  
+
+
+### STL Stack Implementation (Simplified)  
+STL `stack` is a thin wrapper around a container. Here’s a simplified version:  
+
+```cpp
+template &lt;typename T, typename Container = std::deque&lt;T&gt;&gt;
+class stack {
+public:
+    using value_type = typename Container::value_type;
+    using reference = typename Container::reference;
+
+    void push(const value_type& val) {
+        c.push_back(val);
+    }
+
+    void pop() {
+        c.pop_back();
+    }
+
+    reference top() {
+        return c.back();
+    }
+
+private:
+    Container c; // Underlying container (e.g., deque)
+};
+```  
+
+
+## 3. Dijkstra’s Algorithm: Routing Packets Efficiently  
+In computer networks, routers direct traffic using *routing tables* that map destination IPs to “next hop” routers. To build these tables dynamically, routers use **shortest path algorithms**—and Dijkstra’s algorithm is a cornerstone.  
+
+
+### Why Shortest Path Matters  
+Networks are modeled as graphs, where:  
+- Nodes = routers/devices.  
+- Edges = network links (with “weight” as latency or bandwidth cost).  
+
+Dijkstra’s algorithm finds the *shortest path* from a source node (router) to all other nodes, ensuring packets take the fastest route.  
+
+
+### How Dijkstra’s Algorithm Works  
+1. **Initialization**: Set the source node’s distance to `0`, others to `∞`.  
+2. **Select Closest Node**: Repeatedly pick the unvisited node with the smallest distance.  
+3. **Relax Edges**: For the selected node, update distances to its neighbors (if a shorter path is found).  
+
+This “greedy” approach works because once a node is processed, its shortest path is finalized (no negative edge weights allowed—more on that later).  
+
+
+### Code: Dijkstra’s Algorithm (LeetCode 743 Example)  
+This code solves “Network Delay Time,” finding the maximum latency to propagate a message from a source node:  
+
+```cpp
+#include &lt;vector&gt;
+#include &lt;algorithm&gt;
+#include <climits>
+
+using namespace std;
+
+class Solution {
+public:
+    int networkDelayTime(vector<vector<int>>& times, int n, int k) {
+        const int INF = INT_MAX / 2;
+        vector<vector<int>> adj(n, vector<int>(n, INF));
+        
+        // Build adjacency matrix
+        for (auto& time : times) {
+            int u = time[0] - 1; // Convert to 0-based index
+            int v = time[1] - 1;
+            adj[u][v] = time[2];
+        }
+        
+        vector<int> dist(n, INF);
+        vector<bool> visited(n, false);
+        dist[k - 1] = 0; // Source node
+        
+        for (int i = 0; i < n; ++i) {
+            // Find the unvisited node with minimum distance
+            int u = -1;
+            for (int v = 0; v < n; ++v) {
+                if (!visited[v] && (u == -1 || dist[v] < dist[u])) {
+                    u = v;
+                }
+            }
+            
+            if (u == -1) break; // No reachable nodes left
+            visited[u] = true;
+            
+            // Relax all edges from u
+            for (int v = 0; v < n; ++v) {
+                if (adj[u][v] != INF) {
+                    dist[v] = min(dist[v], dist[u] + adj[u][v]);
+                }
+            }
+        }
+        
+        int maxDelay = *max_element(dist.begin(), dist.end());
+        return maxDelay == INF ? -1 : maxDelay;
+    }
+};
+```  
+
+
+## Key Takeaways  
+- **HPACK** uses tables and Huffman coding to compress HTTP/2 headers, reducing latency. Huffman trees (built with greedy algorithms) optimize character encoding.  
+- **STL Stack** is an adapter that repurposes containers like `deque` for LIFO operations, mirroring how call stacks manage function execution.  
+- **Dijkstra’s Algorithm** finds shortest paths in networks, enabling efficient routing. Its greedy approach (plus edge relaxation) ensures optimal performance in non-negative weight graphs.  
+
+These examples show how algorithms aren’t just academic—they’re the invisible force making modern systems fast, efficient, and reliable. Dive into the code, experiment with edge cases, and see how these concepts apply to your own projects!  
+
+
+*Want to go deeper? Try implementing a Huffman encoder, modifying STL stack’s underlying container, or testing Dijkstra’s on a real network topology. Let the algorithms guide you!*

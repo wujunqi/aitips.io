@@ -1,0 +1,287 @@
+---
+title: "Mastering Visualization & Graphics: Design, Pixel Manipulation, and Affine Transformations"
+date: "2024-09-30"
+tags: ["Visualization", "Canvas", "WebGL", "CSS", "Affine Transformation", "Pixel Processing"]
+series: "Learn from Yue Ying and visualize"
+categories: "computer-foundation"
+summary: "Explore core techniques for effective data visualization, pixel-level image processing with Canvas, and affine transformations for dynamic graphics—unlocking clarity, performance, and interactivity in web-based visual applications."
+images:
+  [
+    '/static/images/banners/108.jpeg',
+  ]
+authors: ['default']
+---
+
+Visualization is the bridge between raw data and human understanding. To build effective visual tools, we need to master three interconnected layers: **design principles** for clarity, **pixel manipulation** for performance and styling, and **affine transformations** for dynamic, scalable graphics. In this guide, we synthesize insights from three deep dives into these topics, translating core concepts into actionable techniques for North American developers.  
+
+
+### Part 1: Visualization Design for Clarity  
+The first step in visualization is ensuring your audience grasps key insights quickly. Let’s break down proven strategies:  
+
+
+#### 1. Establish Visual Hierarchy  
+Human perception prioritizes bold colors, large shapes, and distinct symbols. Use *visual hierarchy* to highlight critical data while reducing noise from secondary elements.  
+
+##### Example: Scatter Plot with Layered Insights  
+Consider a dataset of temperature and dew point readings. To show both raw data and trend:  
+1. **Highlight raw data** with scatter points (bright blue).  
+2. **Emphasize trend** with a smoothed line (vibrant green).  
+3. **De-emphasize context** (axes, grid lines) with muted colors.  
+
+```javascript
+// Sort and aggregate data for the trend line
+let dataset2 = [...dataset].sort((a, b) => a.tdp - b.tdp);
+dataset2 = dataset2.reduce((acc, curr) => {
+  // Group by dew point, average temperature
+  const last = acc[acc.length - 1];
+  if (last && last.tdp === curr.tdp) {
+    last.temperature.push(curr.temperature);
+  } else {
+    acc.push({ temperature: [curr.temperature], tdp: curr.tdp });
+  }
+  return acc;
+}, []);
+dataset2 = dataset2.map(d => ({
+  category: 'Avg Temp by Dew Point',
+  temperature: Math.round(d.temperature.reduce((a, b) => a + b) / d.temperature.length),
+  tdp: d.tdp
+}));
+
+// Render scatter (raw) and line (trend)
+const chart = new Chart({ container: '#app' });
+chart.source([...dataset, ...dataset2], { row: 'category', value: 'temperature', text: 'tdp' });
+
+const scatter = new Scatter({ showGuideLine: true }).source(chart.dataset.selectRows('Raw Readings'));
+const line = new Line().source(chart.dataset.selectRows('Avg Temp by Dew Point'));
+line.style('line', () => ({ smooth: true, lineWidth: 3, strokeColor: '#0a0' }));
+```
+
+```mermaid
+flowchart LR
+    A[Raw Data<br>Scatter Points] --> B[Aggregated Trend<br>Smoothed Line]
+    B --> C[Axes/Grid<br>Muted Background]
+```
+
+This layered approach ensures viewers first see the trend, then explore raw data, with context elements as a backdrop.  
+
+
+#### 2. Choose the Right Chart Type  
+Different charts excel at different tasks. For example:  
+- **Pie Charts** for single-category proportions (e.g., gender distribution in a park).  
+- **Nested Pie Charts** for multi-category breakdowns (e.g., gender *and* location).  
+- **Nightingale Rose Charts** for stacked, circular histograms (e.g., combined location/gender with magnitude).  
+
+##### Example: Park Visitor Demographics  
+To show gender distribution across 4 park zones:  
+- *Pie Charts* (4 charts, one per zone) work for zone-specific gender splits but are space-heavy.  
+- *Nested Pie Charts* (one chart, inner/outer rings for genders) show gender distribution *across* zones.  
+- *Nightingale Rose Chart* combines zone magnitude and gender in one compact view.  
+
+```javascript
+// Flatten data for nested pie chart
+const dataset = [];
+Object.entries(groupData(data)).forEach(([place, genders]) => {
+  genders[0].place = `${place}: Male`;
+  genders[1].place = `${place}: Female`;
+  dataset.push(...genders);
+});
+
+// Render nested pies
+const chart = new Chart({ container: '#container' });
+chart.source(dataset, { row: 'place', value: 'people' });
+
+const innerPie = new Pie({ radius: 0.4 }).source(chart.dataset.selectRows(dataset.filter(d => d.gender === 'Female').map(d => d.place)));
+const outerPie = new Pie({ innerRadius: 0.5, radius: 0.7 }).source(chart.dataset.selectRows(dataset.filter(d => d.gender === 'Male').map(d => d.place)));
+chart.append([outerPie, innerPie, new Legend()]);
+```
+
+Key tradeoff: More information per chart reduces simplicity. Choose based on your audience’s needs.  
+
+
+#### 3. Emphasize Data Differences  
+Use visual properties (color, size, shape) to highlight contrasts. Examples:  
+- **K-Line Charts** (stock markets) use color (red/green) for price changes and shape (candlesticks) for open/close ranges.  
+- **Heatmaps** (e.g., university lab projects) use color intensity and cell size for metric visualization.  
+
+
+### Part 2: Pixel-Level Manipulation with Canvas  
+For large datasets or custom effects, *pixelization* (treating images as pixel grids) unlocks performance and creative control.  
+
+
+#### 1. Understanding Pixelization  
+A digital image is a grid of pixels, each with RGBA values (Red/Green/Blue/Alpha). Canvas’s `ImageData` API lets us read/write these values directly.  
+
+
+#### 2. Color Transformations  
+Modify pixel colors to guide attention (e.g., grayscale non-critical regions).  
+
+##### Example: Grayscale with Weighted Averages  
+Human eyes are more sensitive to green, so use weighted RGB averages (`0.2126R + 0.7152G + 0.0722B`) for natural grayscale:  
+
+```javascript
+// Load image, get pixel data
+const img = await loadImage('assets/girl1.jpg');
+const imageData = getImageData(img);
+
+// Traverse pixels, apply grayscale
+traverse(imageData, ({ r, g, b, a }) => {
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return [luminance, luminance, luminance, a];
+});
+
+// Update canvas
+context.putImageData(imageData, 0, 0);
+```
+
+##### Color Matrix Filters  
+Generalize color changes with *4x5 matrices* (e.g., brightness, saturation, hue rotation). For example, a saturation filter:  
+
+```javascript
+function saturate(p) {
+  const r = 0.2126 * (1 - p);
+  const g = 0.7152 * (1 - p);
+  const b = 0.0722 * (1 - p);
+  return [
+    r + p, g, b, 0, 0,
+    r, g + p, b, 0, 0,
+    r, g, b + p, 0, 0,
+    0, 0, 0, 1, 0,
+  ];
+}
+
+// Apply multiple filters (saturate + brightness)
+traverse(imageData, ({ r, g, b, a }) => {
+  return transformColor([r, g, b, a], saturate(1.2), brightness(1.2));
+});
+```
+
+
+#### 3. Gaussian Blur for Smoothing  
+Blur reduces noise by averaging a pixel with its neighbors (weighted by a Gaussian distribution).  
+
+```javascript
+function gaussianBlur(pixels, width, height, radius = 3) {
+  // Generate Gaussian kernel
+  const { matrix, sum } = gaussianMatrix(radius);
+  // Apply horizontal blur
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let r = 0, g = 0, b = 0;
+      for (let j = -radius; j <= radius; j++) {
+        const k = x + j;
+        if (k >= 0 && k < width) {
+          const i = (y * width + k) * 4;
+          r += pixels[i] * matrix[j + radius];
+          g += pixels[i + 1] * matrix[j + radius];
+          b += pixels[i + 2] * matrix[j + radius];
+        }
+      }
+      const i = (y * width + x) * 4;
+      pixels[i] = r / sum;
+      pixels[i + 1] = g / sum;
+      pixels[i + 2] = b / sum;
+    }
+  }
+  // Apply vertical blur (similar logic, omitted for brevity)
+  return pixels;
+}
+```
+
+Use blur for “beautification” (softening skin in photos) or to de-emphasize background elements.  
+
+
+#### 4. CSS Filters vs. Custom Processing  
+Browsers offer built-in `filter` properties (e.g., `grayscale(100%)`, `blur(2px)`), but custom pixel processing enables:  
+- Fine-grained control (e.g., per-pixel logic).  
+- Complex effects (e.g., dynamic blur based on user input).  
+
+
+### Part 3: Affine Transformations for Dynamic Graphics  
+Affine transformations (translation, rotation, scaling) let us transform shapes efficiently without recalculating vertices.  
+
+
+#### 1. Foundations: Linear vs. Affine Transformations  
+- **Linear Transformations** (rotation, scaling) preserve origin and parallelism. Expressed as matrix multiplications.  
+- **Affine Transformations** add translation (shifting), making them “linear + translation.”  
+
+Use *homogeneous coordinates* (3D for 2D points) to represent affine transformations as matrix multiplications:  
+
+$$
+\begin{bmatrix} x' \\ y' \\ 1 \end{bmatrix} = \begin{bmatrix} a & b & c \\ d & e & f \\ 0 & 0 & 1 \end{bmatrix} \begin{bmatrix} x \\ y \\ 1 \end{bmatrix}
+$$  
+
+
+#### 2. Practical Application: Particle Animation  
+Animate hundreds of triangles with varying color, size, and direction using WebGL and affine transforms.  
+
+##### Step 1: Define Triangle Vertices  
+```javascript
+const position = new Float32Array([-1, -1, 0, 1, 1, -1]);
+const bufferId = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, bufferId);
+gl.bufferData(gl.ARRAY_BUFFER, position, gl.STATIC_DRAW);
+```
+
+##### Step 2: Animate with Transform Matrices  
+In the vertex shader, combine translation, rotation, and scaling:  
+
+```glsl
+attribute vec2 position;
+uniform float u_rotation, u_scale, u_time, u_duration;
+uniform vec2 u_dir;
+
+void main() {
+  float p = min(1.0, u_time / u_duration);
+  float rad = u_rotation + 5.0 * 3.14 * p;
+  float scale = u_scale * p * (2.0 - p);
+  vec2 offset = 2.0 * u_dir * p * p;
+
+  mat3 translateMatrix = mat3(
+    1.0, 0.0, offset.x,
+    0.0, 1.0, offset.y,
+    0.0, 0.0, 1.0
+  );
+  mat3 rotateMatrix = mat3(
+    cos(rad), sin(rad), 0.0,
+    -sin(rad), cos(rad), 0.0,
+    0.0, 0.0, 1.0
+  );
+  mat3 scaleMatrix = mat3(
+    scale, 0.0, 0.0,
+    0.0, scale, 0.0,
+    0.0, 0.0, 1.0
+  );
+
+  vec3 pos = translateMatrix * rotateMatrix * scaleMatrix * vec3(position, 1.0);
+  gl_Position = vec4(pos, 1.0);
+}
+```
+
+This creates triangles that grow, rotate, and move outward over time.  
+
+
+#### 3. Optimizing CSS Transforms  
+CSS `transform` uses affine transformations. Simplify complex transforms with matrix shorthand:  
+
+```css
+/* Original: rotate + translate + scale */
+.element {
+  transform: rotate(30deg) translate(100px, 50px) scale(1.5);
+}
+
+/* Equivalent matrix (computed via matrix multiplication) */
+.element {
+  transform: matrix(1.3, 0.75, -0.75, 1.3, 61.6, 93.3);
+}
+```
+
+Matrices reduce CSS size and improve parsing performance.  
+
+
+### Conclusion  
+Mastering visualization requires balancing design clarity, pixel-level control, and geometric transformations. Use these techniques to:  
+- Guide audience attention with hierarchical, well-chosen charts.  
+- Optimize performance and style with Canvas pixel manipulation.  
+- Create dynamic, scalable graphics with affine transformations.  
+
+Dive into the [GitHub repos](https://github.com/akira-cn/graphics) for full code examples, and experiment with custom filters, animated shapes, and interactive visualizations. The best way to learn is to build—so pick a dataset, pick a tool, and start visualizing!

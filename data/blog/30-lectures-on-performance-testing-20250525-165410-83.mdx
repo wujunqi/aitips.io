@@ -1,0 +1,251 @@
+---
+title: "Mastering Performance Testing: OS Analysis, Tool Parameterization, and CPU Deep Dive"
+date: "2025-05-25"
+tags: ["performance-testing", "linux", "jmeter", "loadrunner", "cpu-analysis"]
+series: "30 lectures on performance testing"
+categories: "testing"
+summary: "This guide integrates OS-level performance analysis (I/O, memory, network, CPU) with parameterization in JMeter/LoadRunner. Learn to use tools like iostat, vmstat, and optimize test data workflows for realistic load simulation."
+images:
+  [
+    "/static/images/banners/90.jpeg",
+  ]
+authors: ["default"]
+---
+
+# Mastering Performance Testing: OS Analysis, Tool Parameterization, and CPU Deep Dive  
+
+Performance testing is a critical phase in ensuring system reliability and efficiency. This guide merges three key perspectives: **operating system (OS) performance analysis**, **test data parameterization in tools like JMeter/LoadRunner**, and **CPU bottleneck troubleshooting**. By the end, you’ll confidently diagnose OS-level issues and design realistic load tests.  
+
+
+## Part 1: OS Performance Analysis Fundamentals  
+
+Modern systems rely on OS resources (CPU, I/O, memory, network) — bottlenecks here derail performance. Let’s break down each component.  
+
+
+### 1.1 I/O Analysis: Beyond Disk Reads/Writes  
+I/O bottlenecks plague I/O-bound applications (e.g., databases, file servers). The I/O pipeline involves multiple layers: application → kernel → disk.  
+
+#### Key Tools: `iostat`, `iotop`  
+- `iostat` reveals device-level metrics:  
+  ```bash
+  Device:   rrqm/s   wrqm/s     r/s     w/s    rkB/s    wkB/s  avgrq-sz 
+  vda        0.00     0.67   18.33  114.33   540.00 54073.33   823.32
+  avgqu-sz   await r_await w_await  svctm  %util
+  127.01  776.75    1.76  901.01   7.54 100.00 
+  ```  
+  - `r/s`/`w/s`: Reads/writes per second.  
+  - `r_await`/`w_await`: Average read/write latency (more reliable than deprecated `svctm`).  
+  - `%util`: Device utilization (use with caution — `svctm`-based calculation is flawed).  
+
+- `iotop` shows per-process I/O:  
+  ```bash
+  Total DISK READ :       2.27 M/s | Total DISK WRITE :	  574.86 M/s
+  Actual DISK READ:       3.86 M/s | Actual DISK WRITE:      34.13 M/s
+  ```  
+  - *Total*: Speed between user/kernel space.  
+  - *Actual*: Speed between kernel and hardware (use this for true disk capability).  
+
+
+#### I/O Flow Visualization  
+```mermaid
+flowchart LR
+    A[Application] --> B[Kernel I/O Subsystem]
+    B --> C[Block Device Layer]
+    C --> D[Physical Disk]
+    D --> C
+    C --> B
+    B --> A
+```  
+
+
+### 1.2 Memory: More Than Just Free RAM  
+Linux memory management is nuanced — `free -m` is your first stop:  
+
+```bash
+       total        used        free      shared  buff/cache   available
+Mem:           3791        1873         421         174        1495        1512
+Swap:             0           0           0
+```  
+
+- `available`: Real usable memory (includes reclaimable `buff/cache`).  
+- `free`: Misleading (Linux uses unused memory for caching).  
+
+#### Critical Scenario: OOM Killer  
+When physical memory is exhausted, the OS kills memory-heavy processes:  
+
+```bash
+[12766211.187745] Out of memory: Kill process 32188 (java) score 177 or sacrifice child
+```  
+
+Monitor memory trends (e.g., with `nmon`):  
+
+```mermaid
+flowchart TB
+    A[Memory Leak Starts] --> B[Available Memory Drops]
+    B --> C[OOM Killer Activates]
+    C --> D[Process Terminated]
+    D --> E[Memory Recovers]
+    E --> A2[Leak Repeats (If Unfixed)]
+```  
+
+
+### 1.3 Network: Packets, Queues, and Handshakes  
+Network issues manifest in latency or dropped connections. Focus on:  
+
+#### Recv_Q / Send_Q (via `netstat`)  
+These queues indicate bottlenecks:  
+- `Recv_Q > 0`: Server backlogged on incoming data.  
+- `Send_Q > 0`: Client backlogged on outgoing data.  
+
+#### TCP Handshakes: Syn Floods and Queue Overflows  
+- **Half-open connections** (SYN queue): Full? Check `net.ipv4.tcp_max_syn_backlog` and `backlog` in code.  
+- **Full-open connections** (accept queue): Full? Check `net.core.somaxconn`.  
+
+Detect overflow with `netstat -s`:  
+```bash
+8866 SYNs to LISTEN sockets dropped  # Half-open queue full
+154864 times the listen queue of a socket overflowed  # Accept queue full
+```  
+
+#### TCP Teardown: TIME_WAIT Misconceptions  
+Only fix `TIME_WAIT` if **port exhaustion** occurs (e.g., 65535 ports max). A single `TIME_WAIT` connection uses ~3KB — 100k connections = 300MB, rarely a memory issue.  
+
+
+### 1.4 Swap: When Memory Runs Out  
+Swap is disk-based memory — avoid it in performance tests (disk I/O kills latency).  
+
+- `vm.swappiness`: Controls swap aggressiveness (0 = minimize swap, 60 = default).  
+- `vm.min_free_kbytes`: Forced swap when free memory drops below this threshold.  
+
+**Best Practice**: Disable swap with `swapoff -a` during testing.  
+
+
+## Part 2: Parameterizing Test Data for Realistic Load  
+
+Realistic load tests require unique data (e.g., user logins). Let’s use JMeter and LoadRunner to simulate this.  
+
+
+### 2.1 Benchmark First: Find Baseline Capacity  
+Before mixed scenarios, test a single workflow (e.g., login) to find TPS. Example JMeter output:  
+
+```bash
+summary +    125 in 00:00:04 =   31.0/s Avg:    28 Min:     0 Max:   869 Err:     0 (0.00%)
+```  
+
+For a 5-minute test with 100 TPS, you need `100 * 5 * 60 = 30,000` unique users.  
+
+
+### 2.2 JMeter: CSV Data Set Config  
+Use `CSV Data Set Config` to feed unique credentials. Key settings:  
+
+| Setting               | Purpose                                                                 |
+|-----------------------|-------------------------------------------------------------------------|
+| Allow quoted data?    | Enable if CSV has quotes (avoids URL-encoding like `%22`).             |
+| Recycle on EOF?       | Reuse data when exhausted (True/False/Edit for custom logic).          |
+| Stop thread on EOF?   | Halt threads when data runs out (prevents invalid requests).           |
+| Sharing mode          | Scope (all threads, current group, or custom via Edit).                |  
+
+#### Example: Quoted Data  
+CSV with quotes:  
+```csv
+"username","password"
+"test00001","test00001"
+```  
+
+- If `Allow quoted data? = False`: JMeter encodes quotes as `%22` (invalid).  
+- If `Allow quoted data? = True`: Parameters render as `username=test00001&password=test00001`.  
+
+
+### 2.3 LoadRunner: Parameterization  
+LoadRunner’s parameter manager works similarly. Key options:  
+
+- **Select next row**: Sequential, Random, Unique.  
+- **Update value on**: Each iteration, each occurrence.  
+
+Match JMeter’s “per iteration unique data” with LoadRunner’s `Sequential + Each iteration`.  
+
+
+### 2.4 Step-by-Step Parameterization  
+1. **Analyze Workflows**: Identify data needs (e.g., logins, orders).  
+2. **Generate Data**: Pull from databases or use scripts (30k users for our example).  
+3. **Tool Configuration**: JMeter/LoadRunner settings to map data to requests.  
+4. **Validate**: Ensure no duplicate data and threads stop gracefully on EOF.  
+
+
+## Part 3: CPU Bottleneck Deep Dive  
+
+CPU is the most common bottleneck. Use `top`, `mpstat`, and `perf` to diagnose.  
+
+
+### 3.1 Key CPU Metrics (via `top`/`mpstat`)  
+`top` shows 8 metrics; `mpstat` adds `%guest`/`%gnice`:  
+
+```bash
+%Cpu(s):  0.7 us,  0.5 sy,  0.0 ni, 98.7 id,  0.0 wa,  0.0 hi,  0.2 si,  0.0 st
+```  
+
+- `us`: User-space CPU (application code).  
+- `sy`: Kernel-space CPU (system calls).  
+- `wa`: I/O wait (CPU idle waiting for disk/network).  
+- `si`: Soft interrupts (kernel handling events like network packets).  
+
+
+### 3.2 Analysis Workflows for Common Metrics  
+
+#### High `%us` (User-Space CPU)  
+```mermaid
+flowchart LR
+    A[High %us] --> B[perf top -g (Find Hot Functions)]
+    B --> C[top -Hp &lt;PID&gt; (Locate Busy Threads)]
+    C --> D[perf record -p &lt;PID&gt; (Capture Call Stacks)]
+    D --> E[Generate Flame Graphs]
+    E --> F[Optimize Code/Queries]
+```  
+
+#### High `%wa` (I/O Wait)  
+```mermaid
+flowchart LR
+    A[High %wa] --> B[iostat -x (Check Device Utilization)]
+    B --> C[iotop -P (Find I/O-Heavy Processes)]
+    C --> D[Analyze Queries/File Operations]
+    D --> E[Optimize I/O (e.g., Batch Writes, Caching)]
+```  
+
+#### High `%sy` (Kernel CPU)  
+```mermaid
+flowchart LR
+    A[High %sy] --> B[perf top -g (Kernel Hotspots)]
+    B --> C[Check System Services (e.g., NFS, Docker)]
+    C --> D[Tune Kernel Parameters (e.g., `net.core.somaxconn`)]
+```  
+
+#### High `%si` (Soft Interrupts)  
+```mermaid
+flowchart LR
+    A[High %si] --> B[cat /proc/interrupts (Identify Interrupt Sources)]
+    B --> C[Check Network Cards (Common Culprit)]
+    C --> D[Tune IRQ Affinity/Buffer Sizes]
+```  
+
+
+### 3.3 Tool Mastery: `perf` for Root-Cause  
+`perf top -g` identifies CPU-heavy functions (user or kernel). Example output:  
+
+```bash
+  9.30%  [kernel]  [k] _raw_spin_lock_irqsave
+  5.12%  java      [.] java.net.SocketInputStream.read
+```  
+
+Use `perf record -p <PID>` and `perf report` to drill into application code.  
+
+
+## Final Thoughts  
+
+Performance testing is a puzzle — OS metrics and tool parameterization are critical pieces. Remember:  
+1. **OS Analysis**: Use `iostat`, `free`, `netstat` to spot bottlenecks.  
+2. **Test Data**: Parameterize with JMeter/LoadRunner to mimic real users.  
+3. **CPU Deep Dive**: Leverage `perf` and analysis workflows to fix root causes.  
+
+By combining these skills, you’ll transform raw metrics into actionable insights — and build systems that thrive under load.  
+
+Stay tuned for the next lecture in our performance testing series!

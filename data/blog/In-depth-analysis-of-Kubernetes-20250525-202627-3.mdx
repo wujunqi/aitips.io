@@ -1,0 +1,136 @@
+---
+title: "Deep Dive into Kubernetes: Networking with CNI, Ingress, and Kubelet/CRI"
+date: "2025-05-25"
+tags: ["Kubernetes", "CNI", "Ingress", "Kubelet", "CRI"]
+series: "Kubernetes Internals Uncovered"
+categories: "backend"
+summary: "Explore Kubernetes' core components: how CNI enables container networking, Ingress manages layer 7 routing, and Kubelet/CRI orchestrate pod execution. Learn through architecture deep dives and practical examples."
+images:
+  [
+    "/static/images/banners/54.jpeg",
+  ]
+authors: ["default"]
+---
+
+Kubernetes has revolutionized how we deploy and manage distributed applications, but its power lies in understanding its core components. In this post, we’ll integrate three key concepts—**CNI (Container Network Interface) for networking**, **Ingress for layer 7 routing**, and **Kubelet/CRI for pod execution**—to demystify how Kubernetes connects, routes, and runs your workloads.  
+
+
+### Part 1: Kubernetes Networking with CNI  
+Kubernetes’ network model demands seamless communication: containers must reach each other (and hosts) without NAT, using consistent IPs. The **Container Network Interface (CNI)** is Kubernetes’ standardized way to achieve this, replacing Docker’s default `docker0` bridge with a dedicated `cni0` bridge.    
+
+#### How CNI Works  
+When Kubernetes creates a Pod, it first launches an *Infra container* to hold the Pod’s Network Namespace. CNI plugins then configure this namespace through a series of steps:  
+
+```mermaid
+flowchart LR
+    A[Kubelet Creates Infra Container] --> B[Invoke CNI Plugin (e.g., Flannel)]
+    B --> C[Check/Create CNI Bridge (cni0) on Host]
+    C --> D[Create Veth Pair: Container's eth0 ↔ Host's vethXXX]
+    D --> E[Attach Host-Side Veth to cni0 Bridge]
+    E --> F[Allocate IP via IPAM (e.g., host-local)]
+    F --> G[Set Default Route in Container’s Network Namespace]
+    G --> H[Update Pod Status in Kubelet]
+```  
+
+1. **Bridge Creation**: The `cni0` bridge is created (if not existing) to act as a central hub for Pod network traffic on the host.  
+2. **Veth Pairs**: A virtual Ethernet pair links the Pod’s `eth0` (inside the Infra container) to a host-side interface (e.g., `vethXXX`). This ensures traffic flows between the Pod and the host.  
+3. **IP Allocation**: An IPAM (IP Address Management) plugin (like `host-local`) assigns an IP from the cluster’s Pod network CIDR (e.g., `10.244.0.0/16` for Flannel).  
+4. **Routing Configuration**: The Pod’s default route is set to point to `cni0`’s IP, enabling cross-Pod and cross-host communication.  
+
+
+#### CNI Plugin Categories  
+CNI plugins are grouped by function:  
+- **Main Plugins**: Create network devices (e.g., `bridge` for L2 bridging, `ipvlan` for L3 virtual networking, `macvlan` for MAC-based isolation).  
+- **IPAM Plugins**: Manage IP address assignment (e.g., `dhcp` for dynamic IPs, `host-local` for static range-based allocation).  
+- **Meta Plugins**: Extend core functionality (e.g., `flannel` for VXLAN tunneling, `portmap` for iptables-based port forwarding).  
+
+
+### Part 2: Ingress: Layer 7 Routing for Kubernetes Services  
+While Kubernetes Services handle layer 4 (TCP/UDP) traffic routing, **Ingress** provides layer 7 (HTTP/HTTPS) routing—acting as a “Service for Services.” It abstracts reverse proxies (like Nginx or Traefik) to route traffic based on hostnames, URL paths, and TLS configurations.    
+
+#### Ingress Fundamentals  
+An Ingress resource defines `IngressRule` objects to map incoming traffic to backend Services:  
+- `host`: A fully qualified domain name (e.g., `cafe.example.com`).  
+- `paths`: URL path patterns (e.g., `/coffee`) that route to specific Services.  
+
+Here’s a sample Ingress configuration:  
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cafe-ingress
+spec:
+  tls:
+  - hosts:
+    - cafe.example.com
+    secretName: cafe-secret # References a TLS certificate Secret
+  rules:
+  - host: cafe.example.com
+    http:
+      paths:
+      - path: /tea
+        backend:
+          service:
+            name: tea-svc
+            port:
+              number: 80
+      - path: /coffee
+        backend:
+          service:
+            name: coffee-svc
+            port:
+              number: 80
+```  
+
+
+#### Ingress Controllers: Bringing Rules to Life  
+Ingress requires an **Ingress Controller**—a reverse proxy combined with a controller that watches Ingress resources and updates routing logic. Let’s use the *Nginx Ingress Controller* for demonstration:  
+
+1. **Deploy the Ingress Controller**:  
+   ```bash
+   kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/master/deploy/mandatory.yaml
+   ```  
+   This deploys a Pod running `nginx-ingress-controller`, which monitors Ingress resources and generates Nginx configuration files dynamically.  
+
+2. **Expose the Controller**:  
+   For bare-metal clusters, expose the controller with a `NodePort` Service:  
+   ```bash
+   kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/master/deploy/provider/baremetal/service-nodeport.yaml
+   ```  
+
+3. **Test Traffic Routing**:  
+   After deploying `coffee-svc`, `tea-svc`, and the Ingress, access the service via `https://<node-ip>:<node-port>/coffee`. Requests will route to the correct backend Pod!  
+
+
+### Part 3: Kubelet and CRI: Orchestrating Pods Under the Hood  
+The **kubelet** is Kubernetes’ node agent, responsible for running Pods. It operates via a **SyncLoop**—a control loop that processes events like Pod updates, lifecycle changes, and periodic maintenance tasks.    
+
+#### Kubelet’s SyncLoop: The Heartbeat of Pod Execution  
+The SyncLoop drives all Pod-related operations on a node:  
+- Watches for Pods bound to its node (via the API server).  
+- Triggers `ADD`/`UPDATE`/`DELETE` handlers for Pod state changes.  
+- Delegates to sub-controllers (e.g., Volume Manager for storage, Image Manager for container images).  
+
+```mermaid
+flowchart TB
+    SyncLoop[Kubelet SyncLoop] -->|Pod Added/Updated| PodWorker[Pod Update Worker]
+    PodWorker --> CRIRequest[Send CRI Request: Create/Update Pod]
+    CRIRequest --> CRIShim[CRI Shim (e.g., dockershim for Docker)]
+    CRIShim --> ContainerRuntime[Container Runtime (e.g., Docker Daemon)]
+    SyncLoop -->|Periodic Tasks| Managers[Volume/Image/Node Status Managers]
+```  
+
+
+#### CRI: The Runtime Agnostic Interface  
+The **Container Runtime Interface (CRI)** decouples kubelet from specific container runtimes (e.g., Docker, rkt, Kata Containers). It’s a gRPC interface with two key components:  
+- **CRI Shim**: Translates CRI requests into runtime-specific commands (e.g., `dockershim` converts CRI calls to Docker API requests).  
+- **Container Runtime**: Executes container operations (e.g., Docker Daemon starts/stops containers).  
+
+
+### Why This Matters  
+- **CNI** ensures consistent, NAT-free networking across Pods and hosts.  
+- **Ingress** simplifies layer 7 routing, letting you manage HTTP/HTTPS traffic without manual reverse proxy configuration.  
+- **Kubelet/CRI** make Kubernetes runtime-agnostic, so you can use Docker today and switch to new runtimes (like Kata Containers) tomorrow.  
+
+
+By mastering these components, you’ll gain deep insight into how Kubernetes orchestrates networking, routing, and execution—empowering you to troubleshoot, optimize, and extend your clusters with confidence.

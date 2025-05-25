@@ -1,0 +1,237 @@
+---
+title: 'Architecting Resilient Systems: Multi-Region Active-Active, Scalability, and FMEA for High Availability'
+date: '2024-09-30'
+tags: ['Multi-Region', 'Scalability', 'High Availability', 'FMEA', 'Architecture']
+series: "Learn architecture from 0"
+categories: "backend"
+summary: "This article explores three critical aspects of modern system architecture: multi-region active-active deployment patterns, principles for scalable design, and using FMEA to ensure high availability. Discover how to build resilient systems with custom/business/general-storage multi-region models, the 2-year rule for change prediction, layered architecture techniques, and FMEA to identify and mitigate availability risks."
+images:
+  [
+    '/static/images/banners/11.jpeg',
+  ]
+authors: ['default']
+---
+
+Building robust distributed systems requires addressing three core challenges: **handling regional outages with multi-region active-active architectures**, **adapting to evolving requirements with scalable design**, and **mitigating failure risks using systematic analysis**. This guide integrates insights from real-world practices to help you master these concepts.  
+
+
+## Part 1: Multi-Region Active-Active Architectures  
+Multi-region active-active setups ensure services remain available during regional disasters (e.g., power outages, network failures). Let’s break down the design philosophy and three industry-proven patterns.  
+
+
+### Core Design Philosophy  
+Any multi-region architecture has three foundational layers:  
+```mermaid
+flowchart LR
+    A[Multi-Region Active-Active Architecture] --> B[Network Architecture&lt;br /&gt;Traffic Routing: DNS/GSLB + Business Logic]
+    A --> C[Compute Architecture&lt;br /&gt;Resource Redundancy: Static/Dynamic Allocation]
+    A --> D[Storage Architecture&lt;br /&gt;Data Sync & Consistency]
+```  
+- **Network**: Routes traffic across regions (e.g., DNS/GSLB for network-level balancing, business rules for user-specific routing).  
+- **Compute**: Manages resource redundancy (static allocation = pre-provisioned servers; dynamic allocation = on-demand scaling).  
+- **Storage**: Ensures data consistency across regions (e.g., replication, change data capture).  
+
+
+### Pattern 1: Custom-Business Multi-Region  
+Tailor the architecture to *specific business priorities* (e.g., prioritizing "login" over "profile updates" for a user system).  
+
+```mermaid
+flowchart TB
+    subgraph Custom-Business
+        B1[Core Business: Login] --> D1[DB + Message Queue&lt;br /&gt;Low-Latency Sync]
+        B2[Non-Core: Registration/Profile] --> N[No Sync]
+        B1 --> C1[CDC + Algorithm&lt;br /&gt;Dual-Write for Critical Data]
+    end
+```  
+
+#### Pros:  
+- Flexible infrastructure (works across distant cities).  
+- Lower complexity/cost (e.g., 50% resource redundancy per region).  
+
+#### Cons:  
+- Not reusable (each business needs custom work).  
+- Hard to scale (major business shifts require redesign).  
+
+#### Use Case:  
+Small/medium services (e.g., a gaming service prioritizing login reliability over non-critical features).  
+
+
+### Pattern 2: General-Business Multi-Region  
+Build **reusable platform services** to support multiple businesses (no per-business customization). Services include:  
+
+```mermaid
+flowchart LR
+    Traffic[Traffic Routing&lt;br /&gt;Network + Service-Level] --> Config[Config Center&lt;br /&gt;Dynamic Updates]
+    Config --> Provision[Provisioning Platform&lt;br /&gt;On-Demand Resource Spinning]
+    Provision --> Sync[Data Sync&lt;br /&gt;DB Replication, MQ, CDC]
+```  
+
+- **Traffic Routing**: Balances requests across regions.  
+- **Config Center**: Manages dynamic settings for failover.  
+- **Provisioning Platform**: Spins up resources during outages.  
+- **Data Sync**: Ensures eventual consistency (critical for multi-region latency).  
+
+#### Pros:  
+- Minimal business changes (supports *BASE*; strong-consistency services stay centralized).  
+- Infrastructure-agnostic (works across distant cities).  
+
+#### Cons:  
+- Complex platform development (requires dedicated teams).  
+- Potential single points of failure (e.g., inventory systems).  
+
+#### Use Case:  
+Large enterprises with many services (e.g., e-commerce platforms using *Logic Data Center* (LDC) architectures).  
+
+
+### Pattern 3: General-Storage Multi-Region  
+Leverage **distributed consensus databases** (e.g., OceanBase, TiDB) that natively support multi-region consistency via Raft/Paxos.  
+
+```mermaid
+flowchart TB
+    subgraph Storage Layer
+        DB1[Distributed DB&lt;br /&gt;OceanBase/TiDB] --> Consensus[Consensus Protocol&lt;br /&gt;Raft/Paxos]
+        Consensus --> DC1[Data Center 1]
+        Consensus --> DC2[Data Center 2]
+    end
+```  
+
+#### Pros:  
+- Native multi-region support (no custom sync logic).  
+- Strong consistency (ideal for finance/transactions).  
+
+#### Cons:  
+- Limited database options (ZooKeeper/etcd lack scale; OceanBase/TiDB require low-latency regions).  
+- High cost (e.g., "two cities, three centers" deployment).  
+
+#### Use Case:  
+Finance/telecom (e.g., a neobank using OceanBase for transactional consistency).  
+
+
+## Part 2: Designing for Scalability  
+Scalability means *adapting to new requirements with minimal code changes*. Let’s explore how to predict and handle change.  
+
+
+### Predicting Change: The 2-Year Rule  
+Predicting every future change is impossible. Instead:  
+- **Focus on changes within 2 years** (fast-moving industries need agility; slow-moving industries see little change beyond 2 years).  
+- Avoid over-engineering (e.g., don’t pre-optimize for Oracle if you use MySQL today).  
+
+
+### Handling Change: Layered Strategies  
+
+#### Strategy 1: Separate "Change Layers" from "Stable Layers"  
+Isolate volatile components (e.g., APIs, databases) from stable business logic.  
+
+```mermaid
+flowchart LR
+    Stable[Stable Layer&lt;br /&gt;Core Business Logic] --> Change[Change Layer&lt;br /&gt;Protocol/DB Adapters]
+    Change --> Clients[Clients&lt;br /&gt;XML/JSON/Protobuf]
+    Change --> DBs[Databases&lt;br /&gt;MySQL/Oracle/DB2]
+```  
+
+- **Challenge**: Defining clear boundaries between layers and designing flexible interfaces (e.g., unifying MySQL’s `REPLACE INTO` and Oracle’s `MERGE INTO`).  
+
+
+#### Strategy 2: Abstract Layers with Implementation Details  
+Use *abstraction* (e.g., design patterns, rule engines) to encapsulate change. For example, the **Decorator Pattern** adds features without modifying core code:  
+
+```mermaid
+classDiagram
+    class Component {
+        +operation()
+    }
+    class Decorator {
+        -Component component
+        +operation()
+    }
+    class ConcreteComponent {
+        +operation()
+    }
+    class ConcreteDecoratorA {
+        +operation()
+    }
+    Component &lt;|-- Decorator
+    Component <|-- ConcreteComponent
+    Decorator *-- Component
+    Decorator <|-- ConcreteDecoratorA
+```  
+
+- **Challenge**: Mastering complex patterns (e.g., 23 GoF design patterns) adds overhead.  
+
+
+#### The "1 Write, 2 Copy, 3 Refactor" Rule  
+Avoid premature abstraction. Wait until you repeat work *three times*:  
+1. **1st iteration**: Build quickly (e.g., integrate a single payment gateway).  
+2. **2nd iteration**: Copy-paste for a new gateway (no abstraction).  
+3. **3rd iteration**: Refactor into a reusable module (e.g., a payment SDK).  
+
+
+## Part 3: FMEA for High Availability  
+FMEA (*Failure Mode and Effects Analysis*) identifies and prioritizes availability risks. Here’s how to apply it:  
+
+
+### What is FMEA?  
+FMEA is a systematic process to:  
+1. List potential failure modes (e.g., "MySQL latency ≥ 3s").  
+2. Analyze their impact (e.g., "20% of users can’t log in").  
+3. Prioritize mitigations (e.g., "Add MySQL read replicas").  
+
+
+### FMEA Step-by-Step  
+Use this template for any system:  
+
+| Field              | Description                                                                 |  
+|---------------------|-----------------------------------------------------------------------------|  
+| **Feature**         | User-facing capability (e.g., "Login").                                     |  
+| **Failure Mode**    | Specific failure (e.g., "MySQL latency ≥ 3s").                              |  
+| **Impact**          | Business impact (e.g., "20% of users can’t log in").                        |  
+| **Severity**        | Rating (Critical/High/Medium/Low) based on impact.                          |  
+| **Root Causes**     | Why the failure happens (e.g., slow queries, disk errors).                  |  
+| **Probability**     | Likelihood (High/Medium/Low).                                               |  
+| **Risk**            | Severity × Probability (prioritizes action).                                |  
+| **Mitigations**     | Existing fixes, plus new规避 (avoid) or解决 (resolve) actions.             |  
+
+
+### FMEA in Action: User Management System  
+#### Step 1: Initial Architecture  
+```mermaid
+flowchart LR
+    Users[Users] --&gt; Server[Application Server]
+    Server --> MC[Memcache]
+    Server --> DB[MySQL]
+```  
+
+#### Step 2: FMEA Analysis (Sample)  
+- **Feature**: Login  
+  - *Failure Mode*: MySQL latency ≥ 3s  
+  - *Impact*: 20% of users can’t log in  
+  - *Severity*: High  
+  - *Root Causes*: Slow queries, disk I/O issues, network faults  
+  - *Probability*: Medium  
+  - *Risk*: High × Medium = Medium-High  
+  - *Mitigations*: Add slow query logging (detect), implement read replicas (resolve).  
+
+#### Step 3: Improved Architecture  
+```mermaid
+flowchart LR
+    Users --> Server
+    Server --> MCCluster[Memcache Cluster]
+    Server --> MySQLHA[MySQL with Standby]
+    MySQLHA --> NIC[Dual NICs]
+```  
+
+
+## Final Thoughts  
+Architecting resilient systems requires balancing three pillars:  
+- **Multi-Region**: Choose patterns based on business scale and consistency needs.  
+- **Scalability**: Predict near-term changes and use layered designs to avoid over-engineering.  
+- **High Availability**: Use FMEA to proactively identify and resolve failure risks.  
+
+By integrating these approaches, you’ll build systems that survive outages, adapt to change, and deliver reliable user experiences.  
+
+
+:::info Key Takeaways  
+- Multi-region patterns range from custom business logic to database-driven consistency.  
+- Scalability thrives on pragmatic change prediction and iterative refactoring.  
+- FMEA turns "what if?" into actionable risk mitigation.  
+:::

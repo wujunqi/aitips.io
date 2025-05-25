@@ -1,0 +1,209 @@
+---
+title: "RPC Deep Dive: Dynamic Proxies, Routing, and Graceful Shutdown"
+date: "2024-09-05"
+tags: ["RPC", "Java", "Distributed Systems", "Service Governance"]
+series: "RPC actual combat and core principles"
+categories: "backend"
+summary: "Explore how dynamic proxies simplify remote calls, routing strategies reduce deployment risks, and graceful shutdown ensures seamless service restarts in RPC frameworks."
+images:
+  [
+    "/static/images/banners/25.jpeg",
+  ]
+authors: ["default"]
+---
+
+RPC (Remote Procedure Call) is the backbone of distributed systems, enabling services to communicate as if calling local methods. But have you ever wondered how RPC masks the complexity of network communication? How do teams safely deploy updates without service disruptions? And how do services restart without breaking client requests? In this guide, we’ll unlock three critical RPC patterns: **dynamic proxies** (for local-like remote calls), **routing strategies** (for controlled deployments), and **graceful shutdown** (for zero-downtime restarts).  
+
+
+### Chapter 1: Dynamic Proxies — The Illusion of Local Calls  
+At first glance, RPC feels like magic: you inject an interface, call a method, and get a result from a remote service. The secret? **Dynamic proxies**.  
+
+#### How Dynamic Proxies Work  
+In Java, dynamic proxies let you intercept method calls on an interface and inject custom logic (like remote call handling). Here’s the breakdown:  
+1. **Proxy Class Generation**: The RPC framework generates a proxy class for your service interface at runtime.  
+2. **Method Interception**: When you call a method on the interface, the proxy intercepts the call.  
+3. **Remote Call Logic**: The proxy forwards the call to the remote service (handling serialization, networking, etc.).  
+
+Let’s demystify this with code:  
+
+```java
+// Interface to be proxied
+public interface Hello {
+    String say();
+}
+
+// Actual implementation (simulating remote service logic)
+public class RealHello {
+    public String invoke() {
+        return "i'm proxy";
+    }
+}
+
+// InvocationHandler: Contains logic for intercepted calls
+public class JDKProxy implements InvocationHandler {
+    private Object target;
+
+    JDKProxy(Object target) {
+        this.target = target;
+    }
+
+    @Override
+    public Object invoke(Object proxy, Method method, Object[] params) throws Throwable {
+        return ((RealHello) target).invoke(); // Delegate to the real implementation
+    }
+}
+
+// Test the proxy mechanism
+public class TestProxy {
+    public static void main(String[] args) {
+        JDKProxy proxyHandler = new JDKProxy(new RealHello());
+        ClassLoader classLoader = Hello.class.getClassLoader();
+        
+        // Generate a proxy class for the Hello interface
+        Hello proxy = (Hello) Proxy.newProxyInstance(
+            classLoader, 
+            new Class[]{Hello.class}, 
+            proxyHandler
+        );
+        
+        System.out.println(proxy.say()); // Outputs "i'm proxy"
+    }
+}
+```  
+
+When `proxy.say()` executes, the JDK proxy intercepts the call and delegates to `RealHello.invoke()`. The runtime-generated proxy class (simplified) looks like this:  
+
+```java
+public final class $Proxy0 extends Proxy implements Hello {
+    public String say() {
+        return (String) this.h.invoke(this, m3, null); // 'h' is the InvocationHandler
+    }
+    // ... other methods (equals, hashCode, toString)
+}
+```  
+
+
+#### Proxy Framework Tradeoffs  
+While JDK Proxy is built-in, it has limitations (it only proxies interfaces). For more flexibility, teams often use:  
+- **Javassist**: Direct bytecode manipulation (faster execution but requires deeper bytecode knowledge).  
+- **Byte Buddy**: A modern API for bytecode generation (used by Spring/Jackson; balances ease of use and performance).  
+
+Choose based on:  
+- **Generation Speed/Size**: Smaller bytecode reduces memory overhead.  
+- **Execution Performance**: Reflection (JDK Proxy) vs. direct bytecode execution (Javassist/Byte Buddy).  
+- **Developer Experience**: API simplicity, community support, and learning curve.  
+
+
+### Chapter 2: Routing Strategies for Safe Deployments  
+In microservices, services run in clusters. When deploying updates, how do you test new versions without breaking production? **Routing strategies** let you control which requests go to which service instances.  
+
+
+#### Why Routing Matters  
+Imagine rolling out a new service version. If every client hits the new instance immediately, a bug could crash all calls. Routing lets you:  
+- Test new versions with a *subset* of traffic (e.g., specific IPs or request parameters).  
+- Isolate traffic during failures.  
+
+
+#### 1. IP Routing: Target Specific Callers  
+IP routing limits which clients can call new service instances. Here’s how it works:  
+1. The service registry sends routing rules to clients (e.g., *“Only IP 192.168.1.10 can call new nodes”*).  
+2. Clients filter service instances using these rules before sending requests.  
+
+```mermaid
+flowchart LR
+    A[Service Consumer] --> B[Fetch Service Instances]
+    B --> C[Apply IP Filter]
+    C --> D[Select Allowed Node]
+    D --> E[Send Request]
+```  
+
+This ensures only approved clients test new deployments, reducing the blast radius of potential issues.  
+
+
+#### 2. Parameter Routing: Granular Traffic Control  
+For finer control (e.g., routing all requests for `productId=123` to a new service version), use **parameter routing**:  
+1. Tag service instances (e.g., `version=v2`).  
+2. Clients route requests based on parameters (e.g., product ID) and tags.  
+
+```mermaid
+flowchart TB
+    A[Service Consumer] --> B[Extract Request Param&lt;br /&gt;(e.g., Product ID)]
+    B --> C{Route to v1 or v2?}
+    C -->|v2| D[New Service Nodes]
+    C -->|v1| E[Old Service Nodes]
+    D --> F[Handle Request]
+    E --> F[Handle Request]
+```  
+
+This keeps traffic for a single product on one version, avoiding mixed-state bugs during upgrades.  
+
+
+### Chapter 3: Graceful Shutdown — Restart Without Breaking Requests  
+When a service restarts, clients might send requests to a node mid-shutdown. **Graceful shutdown** ensures these requests don’t fail.  
+
+
+#### The Problem with Sudden Shutdowns  
+If a service restarts abruptly:  
+- Clients might send requests to a node that’s shutting down (resulting in no response).  
+- In-flight requests (already being processed) might fail.  
+
+
+#### How Graceful Shutdown Works  
+1. **Shutdown Hook**: Register a hook (e.g., Java’s `Runtime.addShutdownHook()`) to trigger cleanup logic.  
+2. **Notify Clients**: Tell clients to remove the node from their list of healthy instances.  
+3. **Reject New Requests**: Block new requests (return a `ShutdownException` so clients retry on other nodes).  
+4. **Wait for In-Flight Requests**: Use a reference counter to ensure ongoing requests finish before shutting down.  
+
+```mermaid
+flowchart LR
+    A[Initiate Shutdown] --> B[ShutdownHook Triggers]
+    B --> C[Notify Clients&lt;br /&gt;Remove This Node]
+    C --> D[Enable Request Blocker&lt;br /&gt;Reject New Calls]
+    D --> E[Wait for In-Flight Requests&lt;br /&gt;(Using Reference Counter)]
+    E --> F[Force Exit After Timeout&lt;br /&gt;(If Stuck)]
+```  
+
+Here’s a simplified Java implementation:  
+
+```java
+public class GracefulShutdown {
+    private volatile boolean isShuttingDown = false;
+    private AtomicInteger inFlightRequests = new AtomicInteger(0);
+
+    public GracefulShutdown() {
+        Runtime.getRuntime().addShutdownHook(new Thread(this::shutdown));
+    }
+
+    private void shutdown() {
+        isShuttingDown = true;
+        // Notify clients to remove this node from their healthy list...
+        
+        // Wait for all in-flight requests to complete
+        while (inFlightRequests.get() > 0) {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    public void handleRequest() {
+        if (isShuttingDown) {
+            throw new ShutdownException("Service is shutting down");
+        }
+        inFlightRequests.incrementAndGet();
+        try {
+            // Process the request...
+        } finally {
+            inFlightRequests.decrementAndGet();
+        }
+    }
+}
+```  
+
+
+### Final Thoughts  
+RPC is more than just network calls — it’s about making distributed systems feel local. Dynamic proxies hide remote complexity, routing strategies reduce deployment risk, and graceful shutdown ensures reliability during restarts. By mastering these patterns, you’ll build RPC frameworks that are robust, easy to use, and resilient to change.  
+
+Whether you’re designing a new RPC system or optimizing an existing one, remember: the best tools balance power with simplicity. Choose proxies that fit your performance needs, use routing to tame deployments, and never underestimate the value of a clean shutdown.

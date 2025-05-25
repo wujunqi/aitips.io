@@ -1,0 +1,199 @@
+---
+title: "Mastering Core Data Structures: Red-Black Trees, Hash Tables, and Stacks"
+date: "2024-09-30"
+tags: ["Data Structures", "Algorithm", "Red-Black Tree", "Hash Table", "Stack"]
+series: "The beauty of data structure and algorithm"
+categories: "algorithm"
+summary: "Dive into the design, implementation, and real-world applications of red-black trees, hash tables, and stacks—three fundamental data structures every developer should understand."
+images:
+  [
+    "/static/images/banners/79.jpeg",
+  ]
+authors: ["default"]
+---
+
+# Mastering Core Data Structures: Red-Black Trees, Hash Tables, and Stacks  
+
+Data structures are the backbone of efficient software design. In this guide, we’ll explore three critical structures—**red-black trees**, **hash tables**, and **stacks**—unpacking their design principles, implementation tradeoffs, and real-world use cases. Whether you’re optimizing database indexes, building a web browser feature, or securing a system against attacks, these structures power modern software.  
+
+
+## 1. Red-Black Trees: Balanced, Not Perfect  
+
+Red-black trees (RBTs) are a type of self-balancing binary search tree. While their implementation is notoriously tricky, understanding their balance logic unlocks insights into efficient data organization. Let’s break down their core concepts.  
+
+
+### Key Properties of Red-Black Trees  
+A valid RBT satisfies five rules:  
+1. The root node is black.  
+2. All leaf nodes (NIL, empty nodes) are black.  
+3. No two adjacent nodes are red (red nodes are “separated” by black nodes).  
+4. Every path from a node to its descendant leaves contains the same number of black nodes.  
+
+
+### Balancing Like a Rubik’s Cube  
+Think of RBT balancing as solving a Rubik’s Cube—specific node configurations trigger predefined “moves” (rotations and color flips) to restore balance. Two core operations enable this:  
+- **Left Rotate**: Restructure the tree by rotating a node left.  
+- **Right Rotate**: Restructure the tree by rotating a node right.  
+
+```mermaid
+flowchart LR
+    A((Node)) --> B((Left Child))
+    B --> C((Grandchild))
+    A --> D((Right Child))
+    classDef node fill:#f9f,stroke:#333,stroke-width:2px
+    class A,B,C,D node
+```  
+
+
+#### Insertion Balance Adjustments  
+When inserting a new node (always red, per RBT rules), we resolve violations of rules 3 or 4 using three cases. The flow below simplifies the decision logic:  
+
+```mermaid
+flowchart LR
+    Insert[Insert Red Node] --> ParentColor{Parent Color?}
+    ParentColor -->|Black| NoOp[No Action]
+    ParentColor -->|Root| SetBlack[Set Node to Black]
+    ParentColor -->|Red| UncleColor{Uncle Color?}
+    UncleColor -->|Red| Recolor[Recolor Parent/Uncle → Black; Grandparent → Red&lt;br /&gt;Set Grandparent as New Focus]
+    UncleColor -->|Black| NodePos{Node is Right Child?}
+    NodePos -->|Yes| RotateLeft[Set Parent as Focus&lt;br /&gt;Left Rotate Parent]
+    NodePos -->|No| RotateRight[Right Rotate Grandparent&lt;br /&gt;Swap Parent/Grandparent Colors]
+```  
+
+
+#### Deletion Balance Adjustments  
+Deletion is more complex, requiring *two phases*:  
+1. **Initial Adjustment**: Ensure all paths have the same number of black nodes.  
+2. **Secondary Adjustment**: Eliminate adjacent red nodes.  
+
+While detailed case analysis is lengthy, the key insight is consistency—like solving a Rubik’s Cube, RBTs use repeatable steps to maintain balance.  
+
+
+### Why Black NIL Leaves?  
+RBTs define empty leaves as black to simplify balance logic. Without this rule, edge cases (e.g., new nodes adjacent to red parents) would require ad-hoc adjustments. By standardizing NILs as black, every insertion/deletion scenario fits into the predefined cases above.  
+
+
+## 2. Industrial-Grade Hash Tables: Speed + Security  
+
+Hash tables (dictionaries, maps) offer O(1) average-time lookups, but naive implementations crumble under adversarial inputs (e.g., hash collision attacks). Let’s design a robust hash table.  
+
+
+### 1. Hash Function Design  
+A good hash function is:  
+- **Efficient**: Fast to compute.  
+- **Uniform**: Minimizes collisions by distributing keys evenly.  
+
+Examples:  
+- *Data Analysis*: Use the last 4 digits of a phone number (prefixes often repeat).  
+- *String Hashing*: Sum weighted ASCII values (e.g., `hash("nice") = (n×26³ + i×26² + c×26 + e) % tableSize`).  
+
+
+### 2. Load Factor & Dynamic Resizing  
+The *load factor* (`elements / tableSize`) determines collision risk. For dynamic tables:  
+- **Expand** when the load factor exceeds a threshold (e.g., 0.75) to reduce collisions.  
+- **Shrink** when the load factor is too low to save memory.  
+
+#### Avoiding “Stop-the-World” Resizing  
+Resizing a 1GB hash table all at once cripples performance. Instead, *batch* the work:  
+- Allocate a new larger table.  
+- During each insertion, move one old element to the new table.  
+- Query both tables until migration finishes.  
+
+```mermaid
+flowchart TB
+    A[Load Factor > Threshold] --> B[Allocate Larger Table]
+    B --> C[Insert New Data → New Table]
+    C --> D[Move 1 Old Data → New Table]
+    D --> E{Old Table Empty?}
+    E -->|No| C
+    E -->|Yes| F[Discard Old Table]
+```  
+
+
+### 3. Collision Resolution: Open Addressing vs. Chaining  
+- **Open Addressing**: Store entries directly in the array; probe for empty slots on collision. Ideal for small, static datasets (e.g., Java’s `ThreadLocalMap`).  
+- **Chaining**: Use linked lists (or trees) for collision buckets. Better for large datasets—*upgrade chains to red-black trees* (like Java’s `HashMap` when chains exceed 8 nodes) to keep lookups O(log n) even under attacks.  
+
+
+### Defending Against Hash Collision Attacks  
+Malicious users flood systems with keys that hash to the same slot, turning O(1) lookups into O(n) linked list traversals (a Denial-of-Service risk). Using **chaining with red-black trees** limits worst-case time to O(log n), neutralizing this threat.  
+
+
+## 3. Stacks: LIFO Simplicity, Powerful Applications  
+
+Stacks follow *Last-In-First-Out* (LIFO) ordering. While simple, they solve complex problems in software and hardware.  
+
+
+### Stack Implementation  
+Stacks use arrays (*sequential stacks*) or linked lists (*linked stacks*). Here’s a Java implementation of a sequential stack:  
+
+```java
+// Array-based stack implementation
+public class ArrayStack {
+    private String[] items; // Stores stack elements
+    private int count;      // Current number of elements
+    private int n;          // Maximum stack capacity
+
+    // Initialize stack with a given capacity
+    public ArrayStack(int capacity) {
+        this.items = new String[capacity];
+        this.n = capacity;
+        this.count = 0;
+    }
+
+    // Push an item onto the stack
+    public boolean push(String item) {
+        if (count == n) return false; // Stack is full
+        items[count] = item;
+        count++;
+        return true;
+    }
+
+    // Pop the top item from the stack
+    public String pop() {
+        if (count == 0) return null; // Stack is empty
+        String topItem = items[count - 1];
+        count--;
+        return topItem;
+    }
+}
+```  
+
+
+### Dynamic Resizing for Stacks  
+To handle growing data, stacks can dynamically resize (like dynamic arrays):  
+- Double the array size when full.  
+- Use *amortized analysis* to show average O(1) push/pop time (rare resizes spread cost over many operations).  
+
+
+### Real-World Stack Applications  
+1. **Function Call Stacks**: Operating systems use stacks to manage function calls (push local variables, pop after return).  
+2. **Expression Evaluation**: Compilers use two stacks (operands + operators) to parse expressions like `3 + 5 * (2 - 8)`.  
+3. **Bracket Matching**: Validate strings like `{[()]}` by pushing opening brackets and popping on matches.  
+4. **Browser History**: Two stacks (`X` for visited pages, `Y` for forward history) power “Back”/“Forward” buttons.  
+
+```mermaid
+flowchart TB
+    subgraph Stack X (Visited Pages)
+        X1[a] --> X2[b] --> X3[c]
+    end
+    subgraph Stack Y (Forward History)
+        Y1[ ]
+    end
+    A[Back to b] --> B[Pop c → Y; Pop b → Y]
+    B --> C[Forward to c] --> D[Pop c → X]
+    E[New Page d] --> F[Clear Y; Push d → X]
+```  
+
+
+## Final Thoughts  
+
+- **Red-Black Trees**: Prioritize balance over perfection—their logic is repeatable, not intuitive. Use them for ordered data with frequent updates (e.g., database indexes).  
+- **Hash Tables**: Focus on uniform hashing, dynamic resizing, and robust collision handling. They excel at fast lookups (e.g., caches, dictionaries).  
+- **Stacks**: Leverage LIFO simplicity for context management (function calls, browser history) and order-dependent problems (expression evaluation, bracket matching).  
+
+Mastering these structures means understanding their strengths, weaknesses, and use cases—not just memorizing code. When in doubt, ask: *What problem am I solving, and which structure’s constraints align with my needs?*  
+
+Now go build something extraordinary! 🚀  
+
+*Note: Code examples are simplified for clarity; production implementations require additional error handling and optimizations.*

@@ -1,0 +1,202 @@
+---
+title: "From Monolith to Serverless: Evolving a Todo App with Microservices, Service Mesh, and Knative"
+date: "2025-05-25"
+tags: ["Serverless", "Microservices", "Service Mesh", "Istio", "Knative", "Kubernetes"]
+series: "Introduction to Serverless"
+categories: "backend"
+summary: "Explore how a todo app evolves from a monolithic MVC architecture to Serverless, leveraging microservices, Service Mesh (Istio), and Knative. Learn key concepts like BaaS, stateless design, and cloud-native orchestration."
+images:
+  [
+    "/static/images/banners/31.jpeg",
+  ]
+authors: ["default"]
+---
+
+Exploring Serverless architecture often feels like untangling a web of buzzwords—microservices, Service Mesh, Knative, Kubernetes. But by tracking a single application’s evolution, we can demystify these concepts. In this guide, we’ll walk through how a simple “todo” web app transforms from a monolithic MVC stack to a fully Serverless system, highlighting core patterns like **BaaS (Backend as a Service)**, stateless design, and cloud-native orchestration with Istio and Knative.  
+
+
+### Phase 1: All-in-One Monolith (MVC Architecture)  
+Our journey starts with a classic monolithic MVC app built with Express.js. In this version:  
+- A **single codebase** (`index.js`) handles all requests: serving `index.html`, static assets, and API endpoints.  
+- Local development uses a port (e.g., `3001`), while cloud deployment (e.g., AWS Lambda) requires adapting to event-driven runtimes (via adapters like `aws-serverless-express` for Lambda).  
+
+```mermaid
+flowchart LR
+    A[Browser] --> B[Express App&lt;br/&gt;(index.js)]
+    B --> C[Local File System&lt;br/&gt;(for dev)]
+    B --> D[Serverless Runtime&lt;br/&gt;(for cloud)]
+    note1[Single codebase handles UI, API, and static assets]
+```  
+
+Key challenges in this phase:  
+- **Statefulness limitations**: Storing data in local files (like `db.json` with `lowdb`) works for local dev but fails in stateless FaaS environments (cloud function instances don’t persist state).  
+- **Scalability bottlenecks**: The single monolith can’t scale components independently.  
+
+
+### Phase 2: Microservices & BaaS: Breaking Down the Monolith  
+To address state and scalability, we embrace **microservices**—splitting the monolith into smaller, independently deployable services. For our todo app, we split into:  
+- `user-service`: Manages user sessions and authentication.  
+- `todo-service`: Handles todo CRUD operations.  
+
+Each service exposes RESTful APIs, enabling:  
+- **Independent scaling**: Scale user/todo services based on traffic (vs. scaling the entire monolith).  
+- **BaaS transformation**: Treat databases as “backend as a service” (e.g., AWS DynamoDB) or self-managed stateless databases (using message queues like Kafka for synchronization).  
+
+
+#### Decoupling Databases with Message Queues  
+Stateful databases remain a scaling bottleneck. To make them *effectively stateless*:  
+1. Use a message queue (e.g., Kafka) to sync database changes across instances.  
+2. For writes, services emit events to the queue; for reads, services fetch from their local cache/database (kept in sync via the queue).  
+
+```mermaid
+flowchart LR
+    A[Todo Service] --> B[Kafka Queue&lt;br/&gt;(Sync DB Changes)]
+    C[User Service] --> B
+    B --> D[Todo DB Replica]
+    B --> E[User DB Replica]
+    note1[Databases stay in sync via event-driven messaging]
+```  
+
+This approach trades *strong consistency* for *eventual consistency* (aligning with the CAP theorem), which is acceptable for many real-world apps.  
+
+
+### Phase 3: Containerization with Docker  
+Next, we containerize services with Docker:  
+- Each service (frontend, user, todo) runs in its own container.  
+- A `Dockerfile` defines dependencies and runtime environment, ensuring consistency across dev, staging, and production.  
+
+Benefits:  
+- **Portability**: Containers run identically on any Docker-compatible platform (e.g., AWS ECS, Google Kubernetes Engine).  
+- **Isolation**: Services don’t interfere with one another (e.g., version conflicts, resource limits).  
+
+
+### Phase 4: Orchestration with Kubernetes (K8s)  
+Kubernetes automates container management:  
+- **Deployments**: Define desired state (number of replicas, resource limits).  
+- **Services**: Expose containers internally/externally with load balancing.  
+- **Auto-healing**: Restart failed containers, scale based on load.  
+
+However, K8s still requires manual oversight for:  
+- Scaling policies.  
+- Traffic routing.  
+- Logging/monitoring setup.  
+
+
+### Phase 5: Serverless with Istio (Service Mesh) & Knative  
+To fully abstract operations, we add **Service Mesh** (via Istio) and **Knative** (Serverless on K8s).  
+
+
+#### Istio: The Service Mesh Backbone  
+Istio injects a *Sidecar* container into every pod, handling:  
+- **Traffic management**: Load balancing, retries, timeouts.  
+- **Security**: mTLS encryption, JWT authentication.  
+- **Observability**: Distributed tracing, metrics, logging.  
+
+```mermaid
+flowchart TB
+    A[Browser] --> B[Istio Ingress Gateway]
+    B --> C[Todo App Pod&lt;br/&gt;(w/ Sidecar)]
+    C --> D[User Service Pod&lt;br/&gt;(w/ Sidecar)]
+    C --> E[Todo Service Pod&lt;br/&gt;(w/ Sidecar)]
+    F[Control Plane&lt;br/&gt;(Pilot, Citadel, Mixer)] --> C
+    F --> D
+    F --> E
+    note1[Sidecars handle networking; Control Plane manages policies]
+```  
+
+
+#### Knative: Auto-Scaling to Zero  
+Knative builds on Istio, adding:  
+- **Automatic scaling**: Scale services to zero when idle (true Serverless).  
+- **Revisions & Routes**: Manage multiple service versions (e.g., A/B testing, canary deployments).  
+- **Event-driven triggers**: React to events (e.g., new messages in a queue).  
+
+Deploying our todo app with Knative:  
+1. Install Knative on K8s (via `kubectl apply -f knative-manifests/`).  
+2. Define `Service` resources for each microservice.  
+3. Let Knative handle scaling, networking, and versioning.  
+
+```mermaid
+flowchart LR
+    A[Browser] --> B[Istio Ingress&lt;br/&gt;(Knative-managed)]
+    B --> C[Activator&lt;br/&gt;(Holds requests during scale-up)]
+    C --> D[Autoscaler&lt;br/&gt;(Manages pod count)]
+    D --> E[Todo App Pod&lt;br/&gt;(Scales to 0 when idle)]
+    D --> F[User Service Pod&lt;br/&gt;(Scales to 0 when idle)]
+    note1[Knative automates scaling, versioning, and traffic]
+```  
+
+
+### Phase 6: Serverless Frameworks (e.g., Midway-FaaS)  
+Finally, we use Serverless frameworks to abstract cloud provider differences:  
+- Write code in TypeScript (or Python/Node.js).  
+- Deploy to multiple clouds (AWS, GCP, Azure) with minimal changes.  
+- Leverage built-in features: dependency bundling, environment variables, and CI/CD pipelines.  
+
+
+### Hands-On: Deploying the Todo App with Istio + Knative  
+Let’s walk through the deployment steps (adapted for AWS/GCP):  
+
+1. **Prerequisites**:  
+   - Install Docker Desktop (with K8s enabled).  
+   - Install `kubectl`, `istioctl`, and the Knative CLI.  
+
+2. **Install Istio**:  
+   ```bash
+   istioctl install --set profile=demo -y
+   kubectl label namespace default istio-injection=enabled
+   ```  
+
+3. **Deploy Microservices**:  
+   Build and push Docker images (e.g., to Amazon ECR):  
+   ```bash
+   docker build -t todo-app:v1 .
+   docker push &lt;ECR-URI&gt;/todo-app:v1
+   ```  
+   Apply K8s manifests with Istio Sidecars:  
+   ```bash
+   kubectl apply -f k8s-manifests/
+   ```  
+
+4. **Install Knative**:  
+   ```bash
+   kubectl apply -f https://github.com/knative/serving/releases/download/v1.9.0/serving-crds.yaml
+   kubectl apply -f https://github.com/knative/serving/releases/download/v1.9.0/serving-core.yaml
+   ```  
+
+5. **Deploy with Knative**:  
+   Define a `Service` resource (`todo-service.yaml`):  
+   ```yaml
+   apiVersion: serving.knative.dev/v1
+   kind: Service
+   metadata:
+     name: todo-service
+   spec:
+     template:
+       spec:
+         containers:
+           - image: &lt;ECR-URI&gt;/todo-app:v1
+             ports:
+               - containerPort: 3000
+   ```  
+   Apply and test:  
+   ```bash
+   kubectl apply -f todo-service.yaml
+   kubectl get ksvc todo-service # Get the auto-generated domain
+   curl http://todo-service.default.example.com
+   ```  
+
+
+### Key Takeaways  
+- **Architecture Evolution**: From monolith → microservices → containers → K8s → Serverless, each step abstracts more operational complexity.  
+- **Stateless by Design**: Use BaaS, message queues, and auto-scaling to eliminate state as a bottleneck.  
+- **Cloud-Native Tooling**: Istio (Service Mesh) and Knative (Serverless on K8s) enable zero-touch operations for scaling, security, and observability.  
+- **Frameworks Matter**: Tools like Midway-FaaS simplify multi-cloud deployments and developer experience.  
+
+
+### Challenge Yourself  
+1. Deploy the todo app in your local K8s cluster with Istio and Knative.  
+2. Experiment with Knative’s auto-scaling: trigger traffic spikes and observe pod scaling.  
+3. Add JWT authentication to the todo service and test mTLS with Istio.  
+
+By retracing this journey, you’ll gain intuition for how Serverless isn’t a single tool—it’s a mindset of extreme operational abstraction, enabled by decades of cloud-native innovation.

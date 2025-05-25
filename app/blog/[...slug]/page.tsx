@@ -10,7 +10,7 @@ import { PostBanner } from '~/layouts/post-banner'
 import { PostLayout } from '~/layouts/post-layout'
 import { PostSimple } from '~/layouts/post-simple'
 import { allCoreContent, coreContent } from '~/utils/contentlayer'
-import { sortPosts, getSeriesPosts } from '~/utils/misc'
+import { sortPosts } from '~/utils/misc'
 
 const DEFAULT_LAYOUT = 'PostLayout'
 const LAYOUTS = {
@@ -93,13 +93,6 @@ export default async function Page(props: { params: Promise<{ slug: string[] }> 
     let authorResults = allAuthors.find((p) => p.slug === author)
     return coreContent(authorResults as Author)
   })
-
-  // 获取同系列的文章
-  let seriesPosts: any[] = []
-  if (post.series) {
-    seriesPosts = allCoreContent(getSeriesPosts(allBlogs, post.series))
-  }
-
   let mainContent = coreContent(post)
   let jsonLd = post.structuredData
   jsonLd['author'] = authorDetails.map((author) => {
@@ -116,13 +109,7 @@ export default async function Page(props: { params: Promise<{ slug: string[] }> 
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
-      <Layout
-        content={mainContent}
-        authorDetails={authorDetails}
-        next={next}
-        prev={prev}
-        seriesPosts={seriesPosts}
-      >
+      <Layout content={mainContent} authorDetails={authorDetails} next={next} prev={prev}>
         <MDXLayoutRenderer code={post.body.code} components={MDX_COMPONENTS} toc={post.toc} />
       </Layout>
     </>

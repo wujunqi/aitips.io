@@ -1,52 +1,51 @@
 ---
-title: 'Building Multimodal AI Chatbots: From Text-to-Speech to Digital Humans with Cloud APIs and Open Source'
-date: '2025-05-25'
-tags: ['AI', 'Speech Synthesis', 'LangChain', 'Digital Humans', 'LLM', 'Open Source']
-series: 'AI Engineering Practices'
-categories: 'ai'
-summary: 'Learn to create AI chatbots with voice interaction using Azure/OpenAI cloud services, open-source frameworks like PaddleSpeech, LangChain for LLM workflows, and digital human avatars with D-ID. Explore end-to-end multimodal AI development.'
-images: ['/static/images/banners/multimodal-ai.jpg']
-authors: ['default']
+title: "Building Multimodal AI Chatbots: From Text-to-Speech to Digital Humans with Cloud APIs and Open Source"
+date: "2025-05-25"
+tags: ["AI", "Speech Synthesis", "LangChain", "Digital Humans", "LLM", "Open Source"]
+series: "AI Engineering Practices"
+categories: "ai"
+summary: "Learn to create AI chatbots with voice interaction using Azure/OpenAI cloud services, open-source frameworks like PaddleSpeech, LangChain for LLM workflows, and digital human avatars with D-ID. Explore end-to-end multimodal AI development."
+images:
+  [
+    "/static/images/banners/78.jpeg",
+  ]
+authors: ["default"]
 ---
 
-## Introduction to Multimodal AI Interactions
+## Introduction to Multimodal AI Interactions  
+Modern AI extends beyond text—users expect **voice, video, and contextual understanding**. In this guide, we’ll build a chatbot that:  
+- Converts text to natural speech (TTS) using cloud APIs and open-source models.  
+- Orchestrates LLM workflows with LangChain for complex tasks.  
+- Integrates *digital human avatars* that speak and lip-sync to responses.  
 
-Modern AI extends beyond text—users expect **voice, video, and contextual understanding**. In this guide, we’ll build a chatbot that:
 
-- Converts text to natural speech (TTS) using cloud APIs and open-source models.
-- Orchestrates LLM workflows with LangChain for complex tasks.
-- Integrates _digital human avatars_ that speak and lip-sync to responses.
+## Part 1: Text-to-Speech (TTS) — Cloud vs. Open Source  
+TTS transforms text into lifelike speech. We’ll compare **cloud services (Azure Cognitive Services)** and **open-source frameworks (PaddleSpeech)**.  
 
-## Part 1: Text-to-Speech (TTS) — Cloud vs. Open Source
 
-TTS transforms text into lifelike speech. We’ll compare **cloud services (Azure Cognitive Services)** and **open-source frameworks (PaddleSpeech)**.
+### 1.1 Azure Cognitive Services for Scalable TTS  
+Azure offers enterprise-grade TTS with neural voices, SSML support, and seamless OpenAI integration.  
 
-### 1.1 Azure Cognitive Services for Scalable TTS
-
-Azure offers enterprise-grade TTS with neural voices, SSML support, and seamless OpenAI integration.
-
-#### Step 1: Set Up Azure Speech Service
-
-1. Create an Azure account and enable _Cognitive Services_ (guide: [Azure Speech Docs](https://learn.microsoft.com/en-us/azure/cognitive-services/speech-service/)).
-2. Store credentials in environment variables:
+#### Step 1: Set Up Azure Speech Service  
+1. Create an Azure account and enable *Cognitive Services* (guide: [Azure Speech Docs](https://learn.microsoft.com/en-us/azure/cognitive-services/speech-service/)).  
+2. Store credentials in environment variables:  
    ```bash
    export AZURE_SPEECH_KEY=YOUR_API_KEY
    export AZURE_SPEECH_REGION=eastus  # Matches OpenAI deployment region
-   ```
-3. Install the SDK:
+   ```  
+3. Install the SDK:  
    ```bash
    pip install azure-cognitiveservices-speech
-   ```
+   ```  
 
-#### Step 2: Basic TTS with Neural Voices
-
+#### Step 2: Basic TTS with Neural Voices  
 ```python
 import os
 import azure.cognitiveservices.speech as speechsdk
 
 # Configure Speech Service
 speech_config = speechsdk.SpeechConfig(
-    subscription=os.environ["AZURE_SPEECH_KEY"],
+    subscription=os.environ["AZURE_SPEECH_KEY"], 
     region=os.environ["AZURE_SPEECH_REGION"]
 )
 audio_config = speechsdk.audio.AudioOutputConfig(use_default_speaker=True)
@@ -56,20 +55,20 @@ speech_config.speech_synthesis_voice_name = "en-US-JennyNeural"
 
 # Synthesize speech
 speech_synthesizer = speechsdk.SpeechSynthesizer(
-    speech_config=speech_config,
+    speech_config=speech_config, 
     audio_config=audio_config
 )
 text = "AI-powered speech synthesis is transforming user experiences."
 speech_synthesizer.speak_text_async(text)
-```
+```  
 
-#### Step 3: Expressive Speech with SSML
 
-Speech Synthesis Markup Language (SSML) is a W3C standard for customizing tone, role, and format.
+#### Step 3: Expressive Speech with SSML  
+Speech Synthesis Markup Language (SSML) is a W3C standard for customizing tone, role, and format.  
 
 ```xml
-<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US">
-    <voice name="en-US-JennyNeural">
+&lt;speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US"&gt;
+    &lt;voice name="en-US-JennyNeural"&gt;
         <mstts:express-as style="excited">
             That's amazing news!
         </mstts:express-as>
@@ -78,23 +77,21 @@ Speech Synthesis Markup Language (SSML) is a W3C standard for customizing tone, 
         </mstts:express-as>
     </voice>
 </speak>
-```
+```  
 
-Use `speak_ssml_async()` to render SSML:
-
+Use `speak_ssml_async()` to render SSML:  
 ```python
 speech_synthesis_result = speech_synthesizer.speak_ssml_async(ssml).get()
-```
+```  
 
-### 1.2 Open Source TTS with PaddleSpeech
 
-For on-premise or data-sensitive use cases, **PaddleSpeech** (Baidu’s open-source speech toolkit) enables local TTS.
+### 1.2 Open Source TTS with PaddleSpeech  
+For on-premise or data-sensitive use cases, **PaddleSpeech** (Baidu’s open-source speech toolkit) enables local TTS.  
 
-#### Step 1: Install and Initialize
-
+#### Step 1: Install and Initialize  
 ```bash
 pip install paddlepaddle paddlespeech
-```
+```  
 
 ```python
 from paddlespeech.cli.tts.infer import TTSExecutor
@@ -103,30 +100,29 @@ tts_executor = TTSExecutor()
 text = "Open-source TTS gives you full control over your data."
 output_file = "./data/paddlespeech.wav"
 tts_executor(text=text, output=output_file)
-```
+```  
 
-#### Step 2: Multilingual Support (Chinese + English)
-
-PaddleSpeech’s `fastspeech2_mix` model handles mixed languages:
+#### Step 2: Multilingual Support (Chinese + English)  
+PaddleSpeech’s `fastspeech2_mix` model handles mixed languages:  
 
 ```python
 tts_executor(
-    text="Good morning! 百度PaddleSpeech支持多语言合成。",
-    output="./data/mix.wav",
+    text="Good morning! 百度PaddleSpeech支持多语言合成。", 
+    output="./data/mix.wav", 
     am="fastspeech2_mix",  # Acoustic model for multilingual
     voc="hifigan_csmsc",   # High-fidelity vocoder
     lang="mix",            # Language mode: mixed
     spk_id=174             # Speaker ID for voice variation
 )
-```
+```  
 
-## Part 2: Streamline LLM Workflows with LangChain
 
-LangChain simplifies chaining LLM calls for complex tasks (e.g., translation → Q&A → translation).
+## Part 2: Streamline LLM Workflows with LangChain  
+LangChain simplifies chaining LLM calls for complex tasks (e.g., translation → Q&A → translation).  
 
-### 2.1 Chain LLM Calls for Multistep Tasks
 
-Imagine translating a Chinese question to English, querying an LLM, then translating the answer back. LangChain’s `SequentialChain` automates this:
+### 2.1 Chain LLM Calls for Multistep Tasks  
+Imagine translating a Chinese question to English, querying an LLM, then translating the answer back. LangChain’s `SequentialChain` automates this:  
 
 ```python
 from langchain.prompts import PromptTemplate
@@ -137,28 +133,28 @@ llm = OpenAI(model_name="gpt-3.5-turbo", temperature=0.5)
 
 # Prompt 1: Translate Chinese → English
 en_prompt = PromptTemplate(
-    template="Translate to English: \n\n {question}",
+    template="Translate to English: \n\n {question}", 
     input_variables=["question"]
 )
 en_chain = LLMChain(llm=llm, prompt=en_prompt, output_key="english_question")
 
 # Prompt 2: Ask LLM in English
 qa_prompt = PromptTemplate(
-    template="{english_question}",
+    template="{english_question}", 
     input_variables=["english_question"]
 )
 qa_chain = LLMChain(llm=llm, prompt=qa_prompt, output_key="english_answer")
 
 # Prompt 3: Translate English → Chinese
 zh_prompt = PromptTemplate(
-    template="Translate to Chinese: \n\n {english_answer}",
+    template="Translate to Chinese: \n\n {english_answer}", 
     input_variables=["english_answer"]
 )
 zh_chain = LLMChain(llm=llm, prompt=zh_prompt)
 
 # Chain all steps
 sequential_chain = SimpleSequentialChain(
-    chains=[en_chain, qa_chain, zh_chain],
+    chains=[en_chain, qa_chain, zh_chain], 
     input_key="question",
     verbose=True
 )
@@ -166,15 +162,15 @@ sequential_chain = SimpleSequentialChain(
 # Run the chain
 response = sequential_chain.run(question="请解释CNN的工作原理。")
 print(response)
-```
+```  
 
-### 2.2 Automated Unit Testing with LangChain
 
-LangChain excels at structured workflows like **generating unit tests**. Here’s a 3-step chain:
+### 2.2 Automated Unit Testing with LangChain  
+LangChain excels at structured workflows like **generating unit tests**. Here’s a 3-step chain:  
 
-1. Explain the code.
-2. Generate test cases.
-3. Write pytest code.
+1. Explain the code.  
+2. Generate test cases.  
+3. Write pytest code.  
 
 ```python
 from langchain.chains import SequentialChain
@@ -182,28 +178,28 @@ from langchain.chains import SequentialChain
 def write_unit_test(function_code):
     # Step 1: Explain the code
     explain_prompt = PromptTemplate(
-        template="Explain this Python function: \n\n {code}",
+        template="Explain this Python function: \n\n {code}", 
         input_variables=["code"]
     )
     explain_chain = LLMChain(llm=llm, prompt=explain_prompt, output_key="code_explanation")
 
     # Step 2: Generate test plan
     test_plan_prompt = PromptTemplate(
-        template="Generate pytest test cases for: \n\n {code} \n\n Explanation: {code_explanation}",
+        template="Generate pytest test cases for: \n\n {code} \n\n Explanation: {code_explanation}", 
         input_variables=["code", "code_explanation"]
     )
     test_plan_chain = LLMChain(llm=llm, prompt=test_plan_prompt, output_key="test_plan")
 
     # Step 3: Write test code
     test_code_prompt = PromptTemplate(
-        template="Write pytest code using: \n\n {test_plan}",
+        template="Write pytest code using: \n\n {test_plan}", 
         input_variables=["test_plan"]
     )
     test_code_chain = LLMChain(llm=llm, prompt=test_code_prompt, output_key="unit_test")
 
     # Chain all steps
     sequential_chain = SequentialChain(
-        chains=[explain_chain, test_plan_chain, test_code_chain],
+        chains=[explain_chain, test_plan_chain, test_code_chain], 
         input_variables=["code"],
         verbose=True
     )
@@ -218,15 +214,15 @@ def format_time(seconds):
 """
 unit_test = write_unit_test(code)
 print(unit_test)
-```
+```  
 
-## Part 3: Build a Voice-Interactive Chatbot with Digital Humans
 
-Combine speech recognition (Whisper), LLM (ChatGPT), TTS, and _digital avatars_ (D-ID) for a fully interactive experience.
+## Part 3: Build a Voice-Interactive Chatbot with Digital Humans  
+Combine speech recognition (Whisper), LLM (ChatGPT), TTS, and *digital avatars* (D-ID) for a fully interactive experience.  
 
-### 3.1 Text Chatbot with LangChain Memory
 
-Use Gradio and LangChain’s `ConversationSummaryBufferMemory` to maintain context:
+### 3.1 Text Chatbot with LangChain Memory  
+Use Gradio and LangChain’s `ConversationSummaryBufferMemory` to maintain context:  
 
 ```python
 import gradio as gr
@@ -252,11 +248,11 @@ with gr.Blocks() as demo:
     txt.submit(predict, [txt, state], [chatbot, state])
 
 demo.launch()
-```
+```  
 
-### 3.2 Add Voice Input with OpenAI Whisper
 
-Gradio’s `Audio` component captures voice; Whisper converts it to text:
+### 3.2 Add Voice Input with OpenAI Whisper  
+Gradio’s `Audio` component captures voice; Whisper converts it to text:  
 
 ```python
 def transcribe(audio_filepath):
@@ -274,19 +270,17 @@ with gr.Blocks() as demo:
     # ... existing components ...
     audio = gr.Audio(source="microphone", type="filepath")
     audio.change(process_audio, [audio, state], [chatbot, state])
-```
+```  
 
-### 3.3 Digital Human Avatars with D-ID
 
-D-ID’s API generates videos of avatars lip-syncing to speech.
+### 3.3 Digital Human Avatars with D-ID  
+D-ID’s API generates videos of avatars lip-syncing to speech.  
 
-#### Step 1: Set Up D-ID
+#### Step 1: Set Up D-ID  
+1. Sign up at [D-ID](https://www.d-id.com/) and get an API key.  
+2. Store it: `export DID_API_KEY=YOUR_KEY`.  
 
-1. Sign up at [D-ID](https://www.d-id.com/) and get an API key.
-2. Store it: `export DID_API_KEY=YOUR_KEY`.
-
-#### Step 2: Generate a Talking Avatar
-
+#### Step 2: Generate a Talking Avatar  
 ```python
 import requests
 import time
@@ -329,11 +323,11 @@ while True:
     time.sleep(2)
 
 print(f"Video ready: {video_url}")
-```
+```  
 
-### 3.4 Open Source Alternative: PaddleGAN for Lip-Sync
 
-For local deployment, **PaddleGAN** (Baidu’s GAN toolkit) generates lip-synced videos. While resource-intensive, it demonstrates open-source flexibility:
+### 3.4 Open Source Alternative: PaddleGAN for Lip-Sync  
+For local deployment, **PaddleGAN** (Baidu’s GAN toolkit) generates lip-synced videos. While resource-intensive, it demonstrates open-source flexibility:  
 
 ```bash
 # Install PaddleGAN
@@ -343,41 +337,37 @@ pip install ppgan
 from ppgan.apps import LipSyncPredictor
 predictor = LipSyncPredictor()
 predictor.run(audio="speech.wav", image="avatar.png", output="output.mp4")
-```
+```  
 
-## Conclusion: The Future of Multimodal AI
 
-We’ve built a chatbot that:
+## Conclusion: The Future of Multimodal AI  
+We’ve built a chatbot that:  
+- Uses Azure/PaddleSpeech for TTS.  
+- Orchestrates LLM workflows with LangChain.  
+- Integrates digital avatars via D-ID/PaddleGAN.  
 
-- Uses Azure/PaddleSpeech for TTS.
-- Orchestrates LLM workflows with LangChain.
-- Integrates digital avatars via D-ID/PaddleGAN.
+This stack combines **cloud scalability** and **open-source control**, empowering you to create custom AI experiences. As models evolve (e.g., Diffusion for video), the barrier to building multimodal apps will only drop—start experimenting today!  
 
-This stack combines **cloud scalability** and **open-source control**, empowering you to create custom AI experiences. As models evolve (e.g., Diffusion for video), the barrier to building multimodal apps will only drop—start experimenting today!
 
-### Visualize Workflows with Mermaid
-
-Azure TTS Flow:
-
+### Visualize Workflows with Mermaid  
+Azure TTS Flow:  
 ```mermaid
 flowchart LR
     A[Text Input] --> B[Azure Speech API]
     B --> C[Generate Audio]
     C --> D[Play/Save Audio]
-```
+```  
 
-LangChain Workflow:
-
+LangChain Workflow:  
 ```mermaid
 flowchart LR
     A[User Question] --> B[Translate to English]
     B --> C[LLM Query]
     C --> D[Translate to Target Language]
     D --> E[Final Response]
-```
+```  
 
-Digital Human Architecture:
-
+Digital Human Architecture:  
 ```mermaid
 flowchart LR
     A[Voice Input] --> B[Whisper (Speech→Text)]

@@ -1,0 +1,422 @@
+---
+title: "Mobile Audio/Video Capture and Hardware Encoding: Android & iOS Best Practices"
+date: "2024-09-15"
+tags: ["Android", "iOS", "Audio Capture", "Video Encoding", "Hardware Acceleration", "FFmpeg"]
+series: "Mobile Multimedia Engineering"
+categories: "mobile"
+summary: "Learn how to capture audio on Android, encode audio with AAC/FFmpeg, and use hardware-accelerated video encoding on Android (MediaCodec) and iOS (VideoToolbox). Optimize performance with platform-specific APIs and modern media techniques."
+images:
+  [
+    "/static/images/banners/85.jpeg",
+  ]
+authors: ["default"]
+---
+
+Mobile apps often require capturing and encoding audio/video efficiently. Hardware acceleration is critical for reducing CPU usage and ensuring smooth performance. This guide covers **Android audio capture** (via `AudioRecord` and Oboe), **AAC audio encoding** with FFmpeg, and **hardware-accelerated video encoding** on Android (MediaCodec) and iOS (VideoToolbox).  
+
+
+### Part 1: Android Audio Capture with `AudioRecord` and Oboe  
+Audio capture is the foundation of video recorders, voice chat apps, and more. Android offers APIs for both high-level (SDK) and low-level (NDK) audio capture.  
+
+
+#### Option 1: `AudioRecord` (SDK-Level, Broad Compatibility)  
+`AudioRecord` is Android’s go-to API for capturing raw PCM audio. It balances ease of use and flexibility.  
+
+##### Step 1: Request Recording Permissions  
+Add the `RECORD_AUDIO` permission in `AndroidManifest.xml`:  
+```xml
+&lt;uses-permission android:name="android.permission.RECORD_AUDIO" /&gt;
+```  
+
+At runtime, check and request permissions:  
+```java
+if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) 
+    != PackageManager.PERMISSION_GRANTED) {
+    ActivityCompat.requestPermissions(this, 
+        new String[]{Manifest.permission.RECORD_AUDIO}, 
+        REQUEST_RECORD_AUDIO);
+} else {
+    startAudioCapture(); // Proceed if authorized
+}
+```  
+
+##### Step 2: Initialize `AudioRecord`  
+Configure parameters (sample rate, channel count, format) and initialize:  
+```java
+int sampleRate = 44100; // CD-quality sample rate
+int channelConfig = AudioFormat.CHANNEL_IN_MONO; // Mono for compatibility
+int audioFormat = AudioFormat.ENCODING_PCM_16BIT; // 16-bit PCM
+
+// Calculate minimum buffer size to avoid underflow/overflow
+int bufferSize = AudioRecord.getMinBufferSize(
+    sampleRate, 
+    channelConfig, 
+    audioFormat
+);
+
+AudioRecord audioRecord = new AudioRecord(
+    MediaRecorder.AudioSource.MIC, // Use device microphone
+    sampleRate, 
+    channelConfig, 
+    audioFormat, 
+    bufferSize
+);
+
+if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
+    Log.e(TAG, "AudioRecord initialization failed");
+    return;
+}
+```  
+
+##### Step 3: Capture and Save PCM Data  
+Start recording and read data in a background thread to avoid blocking the UI:  
+```java
+audioRecord.startRecording();
+
+byte[] buffer = new byte[bufferSize];
+FileOutputStream outputStream;
+try {
+    outputStream = new FileOutputStream("audio.pcm");
+} catch (FileNotFoundException e) {
+    e.printStackTrace();
+    return;
+}
+
+new Thread(() -> {
+    while (isRecording) { // isRecording: flag to control capture
+        int bytesRead = audioRecord.read(buffer, 0, bufferSize);
+        if (bytesRead > 0) {
+            try {
+                outputStream.write(buffer, 0, bytesRead);
+            } catch (IOException e) {
+                e.printStackTrace();
+                break;
+            }
+        }
+    }
+}).start();
+```  
+
+##### Step 4: Stop and Release Resources  
+Clean up when capture ends:  
+```java
+audioRecord.stop();
+audioRecord.release();
+try {
+    outputStream.close();
+} catch (IOException e) {
+    e.printStackTrace();
+}
+```  
+
+
+#### Option 2: Oboe (NDK-Level, Low Latency)  
+For low-latency scenarios (e.g., real-time voice chat), use **Oboe**—Google’s open-source NDK library that abstracts OpenSL ES/AAudio.  
+
+##### Step 1: Set Up Oboe and Define a Callback  
+Add Oboe to your project (via Gradle or CMake). Define a callback to process audio:  
+```cpp
+class AudioRecorderCallback : public oboe::AudioStreamCallback {
+public:
+    oboe::DataCallbackResult onAudioReady(
+        oboe::AudioStream *stream, 
+        void *audioData, 
+        int32_t numFrames
+    ) override {
+        // Write PCM data (`audioData`) to a file or process it
+        return oboe::DataCallbackResult::Continue;
+    }
+};
+```  
+
+##### Step 2: Create and Start the Input Stream  
+Configure a low-latency input stream:  
+```cpp
+oboe::AudioStreamBuilder builder;
+builder.setPerformanceMode(oboe::PerformanceMode::LowLatency)
+       .setDirection(oboe::Direction::Input) // Capture audio
+       .setChannelCount(oboe::ChannelCount::Mono)
+       .setFormat(oboe::AudioFormat::I16) // 16-bit PCM
+       .setCallback(std::make_shared&lt;AudioRecorderCallback&gt;());
+
+oboe::AudioStream *stream;
+oboe::Result result = builder.openStream(stream);
+if (result != oboe::Result::OK) {
+    LOGE("Oboe stream open failed: %s", oboe::convertToText(result));
+    return;
+}
+
+stream->requestStart(); // Begin capturing
+```  
+
+##### Step 3: Stop and Close the Stream  
+Clean up when done:  
+```cpp
+stream->requestStop();
+stream->close();
+```  
+
+
+### Part 2: AAC Audio Encoding with FFmpeg  
+Raw PCM audio is too large for storage or transmission. **AAC** is a widely adopted lossy format that balances quality and file size. We use FFmpeg to encode PCM to AAC.  
+
+
+#### AAC Basics: Profiles and Containers  
+AAC has profiles optimized for different bitrates:  
+- **LC-AAC**: Best for ≥80 Kbps (full-bandwidth music).  
+- **HE-AAC**: Adds *Spectral Band Replication (SBR)* for ≤80 Kbps.  
+- **HE-AACv2**: Adds *Parametric Stereo (PS)* for ≤48 Kbps (stereo only).  
+
+AAC uses two container formats:  
+- **ADTS**: Streamable (each frame has a header).  
+- **ADIF**: Requires a global header (used in M4A/MP4).  
+
+
+#### FFmpeg Encoding Workflow  
+We build a C++ class `AudioEncoder` to handle initialization, encoding, and cleanup.  
+
+##### Step 1: Initialize FFmpeg Components  
+```cpp
+extern "C" {
+#include &lt;libavformat/avformat.h&gt;
+#include &lt;libavcodec/avcodec.h&gt;
+#include <libswresample/swresample.h>
+}
+
+class AudioEncoder {
+    AVFormatContext *fmtCtx = nullptr;
+    AVCodecContext *codecCtx = nullptr;
+    SwrContext *swrCtx = nullptr;
+
+public:
+    int init(int bitrate, int channels, int sampleRate, const string &outputPath) {
+        av_register_all(); // Register FFmpeg formats/codecs
+
+        // Create output format context
+        if (avformat_alloc_output_context2(&fmtCtx, nullptr, nullptr, outputPath.c_str()) &lt; 0) {
+            return -1;
+        }
+
+        // Add audio stream
+        AVStream *stream = avformat_new_stream(fmtCtx, nullptr);
+        codecCtx = stream-&gt;codec;
+        codecCtx->codec_type = AVMEDIA_TYPE_AUDIO;
+        codecCtx->codec_id = AV_CODEC_ID_AAC;
+        codecCtx->bit_rate = bitrate;
+        codecCtx->sample_rate = sampleRate;
+        codecCtx->channels = channels;
+        codecCtx->channel_layout = av_get_default_channel_layout(channels);
+        codecCtx->sample_fmt = AV_SAMPLE_FMT_S16; // Match input PCM format
+
+        // Find and open AAC codec (e.g., libfdk_aac)
+        AVCodec *codec = avcodec_find_encoder_by_name("libfdk_aac");
+        if (!codec || avcodec_open2(codecCtx, codec, nullptr) &lt; 0) {
+            return -1;
+        }
+
+        // Initialize resampler (if input format differs)
+        swrCtx = swr_alloc_set_opts(nullptr, 
+            codecCtx-&gt;channel_layout, codecCtx->sample_fmt, codecCtx->sample_rate,
+            codecCtx->channel_layout, codecCtx->sample_fmt, codecCtx->sample_rate,
+            0, nullptr);
+        swr_init(swrCtx);
+
+        // Write file header
+        if (avformat_write_header(fmtCtx, nullptr) &lt; 0) {
+            return -1;
+        }
+
+        return 0;
+    }
+};
+```  
+
+##### Step 2: Encode PCM Data  
+Feed PCM data to the encoder:  
+```cpp
+void encode(uint8_t *pcmData, int pcmSize) {
+    AVFrame *frame = av_frame_alloc();
+    frame-&gt;nb_samples = codecCtx->frame_size;
+    frame->format = codecCtx->sample_fmt;
+    frame->channel_layout = codecCtx->channel_layout;
+    av_frame_get_buffer(frame, 0);
+
+    // Copy PCM data to frame
+    int bytesPerSample = av_get_bytes_per_sample(codecCtx->sample_fmt);
+    int dataSize = frame->nb_samples * bytesPerSample * codecCtx->channels;
+    memcpy(frame->data[0], pcmData, dataSize);
+
+    // Resample if input format differs
+    swr_convert(swrCtx, frame->data, frame->nb_samples, 
+                (const uint8_t **)&pcmData, frame->nb_samples);
+
+    // Send frame to encoder
+    AVPacket pkt;
+    av_init_packet(&pkt);
+    int ret = avcodec_send_frame(codecCtx, frame);
+    if (ret >= 0) {
+        ret = avcodec_receive_packet(codecCtx, &pkt);
+        if (ret == 0) {
+            av_interleaved_write_frame(fmtCtx, &pkt);
+            av_packet_unref(&pkt);
+        }
+    }
+    av_frame_free(&frame);
+}
+```  
+
+##### Step 3: Clean Up Resources  
+```cpp
+void destroy() {
+    av_write_trailer(fmtCtx);
+    avcodec_close(codecCtx);
+    swr_free(&swrCtx);
+    avformat_close_input(&fmtCtx);
+}
+```  
+
+
+### Part 3: Hardware-Accelerated Video Encoding  
+Hardware encoders (MediaCodec on Android, VideoToolbox on iOS) offload work from the CPU, enabling smooth performance even on low-end devices.  
+
+
+#### Android: MediaCodec for H.264 Encoding  
+MediaCodec is Android’s hardware-accelerated codec API. It supports direct texture input (via `Surface`), reducing GPU-CPU data transfers.  
+
+##### Step 1: Create and Configure MediaCodec  
+In Java, initialize a video encoder for `video/avc` (H.264):  
+```java
+int width = 720, height = 1280;
+int bitrate = 2_000_000; // 2 Mbps
+int framerate = 30;
+
+MediaFormat format = MediaFormat.createVideoFormat(
+    MediaFormat.MIMETYPE_VIDEO_AVC, 
+    width, 
+    height
+);
+format.setInteger(MediaFormat.KEY_COLOR_FORMAT, 
+    MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+format.setInteger(MediaFormat.KEY_FRAME_RATE, framerate);
+format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1); // Keyframe every second
+
+MediaCodec encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+Surface inputSurface = encoder.createInputSurface(); // For texture input
+encoder.start();
+```  
+
+##### Step 2: Feed Textures to Encoder  
+In the OpenGL thread, render textures to `inputSurface`:  
+```cpp
+// Assume EGL setup with `eglCore` and `encoderSurface` (from inputSurface)
+eglCore.makeCurrent(encoderSurface);
+renderer.renderToSurface(textureId, width, height); // Render texture to Surface
+eglCore.setPresentationTime(encoderSurface, timestamp); // Set frame timestamp
+eglCore.swapBuffers(encoderSurface); // Submit frame to MediaCodec
+```  
+
+##### Step 3: Extract H.264 Data  
+Poll MediaCodec for encoded data in a background thread:  
+```java
+MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
+byte[] spsPpsData = null;
+
+while (isEncoding) { // isEncoding: flag to control encoding
+    int outputIdx = encoder.dequeueOutputBuffer(bufferInfo, TIMEOUT_US);
+    if (outputIdx >= 0) {
+        ByteBuffer outputBuffer = encoder.getOutputBuffer(outputIdx);
+        if ((bufferInfo.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+            // Store SPS/PPS for keyframes
+            spsPpsData = new byte[bufferInfo.size];
+            outputBuffer.get(spsPpsData);
+        } else {
+            // Write H.264 frame (add SPS/PPS for keyframes)
+            writeH264Frame(outputBuffer, bufferInfo, spsPpsData);
+        }
+        encoder.releaseOutputBuffer(outputIdx, false);
+    }
+}
+```  
+
+
+#### iOS: VideoToolbox for H.264 Encoding  
+VideoToolbox is iOS’s hardware-accelerated codec API. It uses `CVPixelBuffer` for input and `CMSampleBuffer` for output.  
+
+##### Step 1: Initialize `VTCompressionSession`  
+Create a compression session with H.264 parameters:  
+```objc
+int width = 720, height = 1280;
+int bitrate = 2_000_000; // 2 Mbps
+int framerate = 30;
+
+VTCompressionSessionRef session;
+OSStatus status = VTCompressionSessionCreate(
+    kCFAllocatorDefault, 
+    width, 
+    height, 
+    kCMVideoCodecType_H264, 
+    nullptr, 
+    nullptr, 
+    nullptr, 
+    encodingCallback, 
+    nullptr, 
+    &session
+);
+
+// Set session properties
+VTSessionSetProperty(session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
+VTSessionSetProperty(session, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel);
+VTSessionSetProperty(session, kVTCompressionPropertyKey_MaxKeyFrameInterval, @(framerate));
+VTSessionSetProperty(session, kVTCompressionPropertyKey_ExpectedFrameRate, @(framerate));
+VTSessionSetProperty(session, kVTCompressionPropertyKey_AverageBitRate, @(bitrate));
+
+VTCompressionSessionPrepareToEncodeFrames(session);
+```  
+
+##### Step 2: Encode `CVPixelBuffer`  
+Render textures to a `CVPixelBuffer` (via `CVOpenGLESTextureCacheCreateTextureFromImage`), then encode:  
+```objc
+CMTime pts = CMTimeMakeWithSeconds(timestamp, framerate);
+CMTime dur = CMTimeMake(1, framerate);
+VTEncodeInfoFlags flags;
+OSStatus status = VTCompressionSessionEncodeFrame(
+    session, 
+    pixelBuffer, 
+    pts, 
+    dur, 
+    nullptr, 
+    nullptr, 
+    &flags
+);
+```  
+
+##### Step 3: Handle Encoded Data in Callback  
+Extract H.264 data (SPS/PPS for keyframes) from `CMSampleBuffer`:  
+```objc
+void encodingCallback(void *refCon, void *sourceFrame, OSStatus status, 
+                      VTEncodeInfoFlags flags, CMSampleBufferRef sampleBuffer) {
+    if (status != noErr) return;
+    
+    // Check if frame is a keyframe (includes SPS/PPS)
+    CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, true);
+    CFDictionaryRef dict = (CFDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
+    BOOL isKeyframe = !CFDictionaryContainsKey(dict, kCMSampleAttachmentKey_NotSync);
+    
+    // Extract SPS/PPS from format description
+    CMFormatDescriptionRef formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer);
+    if (isKeyframe) {
+        size_t spsSize, ppsSize;
+        const uint8_t *sps, *pps;
+        CMVideoFormatDescriptionGetH264ParameterSetAtIndex(formatDesc, 0, &sps, &spsSize, nullptr, 0);
+        CMVideoFormatDescriptionGetH264ParameterSetAtIndex(formatDesc, 1, &pps, &ppsSize, nullptr, 0);
+        // Store SPS/PPS for future keyframes
+    }
+    
+    // Extract compressed data
+    CMBlockBufferRef dataBuffer = CMSampleBufferGetDataBuffer(sampleBuffer);
+    size_t dataSize;
+    const uint8_t *data;
+    CMBlockBufferGetDataPointer(dataBuffer, 0, nullptr, &dataSize, &data);
+    writeH264Data(data, dataSize, isKey

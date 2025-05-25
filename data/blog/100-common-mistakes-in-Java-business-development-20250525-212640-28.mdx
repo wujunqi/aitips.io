@@ -1,0 +1,194 @@
+---
+title: "Common Pitfalls in Java Business Development: Spring Complexity, Production Debugging, and Polyglot Persistence"
+date: "2025-05-25"
+tags: ["Spring", "Java", "Debugging", "Redis", "InfluxDB", "Elasticsearch", "MySQL"]
+series: "100 common mistakes in Java business development"
+categories: "backend"
+summary: "Learn to navigate Spring's architectural challenges, master production debugging strategies, and design polyglot data systems with MySQL and NoSQL. Turn real-world failures into actionable insights for robust Java applications."
+images:
+  [
+    "/static/images/banners/101.jpeg",
+  ]
+authors: ["default"]
+---
+
+Java remains a cornerstone of enterprise development, but its ecosystem—from the Spring framework’s flexibility to the diverse database landscape—hides subtle pitfalls. This guide dissects three critical areas: **Spring’s architectural complexity**, **production debugging tactics**, and **polyglot persistence with MySQL and NoSQL**. Let’s transform these challenges into learning opportunities.  
+
+
+## 1. Spring Framework: Navigating Complexity with AOP and Configuration  
+Spring’s power lies in its flexibility, but that flexibility introduces hidden traps. Let’s explore two real-world cases: AOP interception failures with Feign and configuration precedence issues.  
+
+
+### 1.1 AOP Pitfalls with Spring Cloud Feign  
+Feign simplifies microservice communication, but AOP interception can fail unexpectedly. Here’s why:  
+
+#### The Problem: AOP Stops Working When Feign Uses a Fixed URL  
+Consider a Feign client with a hardcoded `url` (bypassing client-side load balancing):  
+```java
+@FeignClient(name = "anotherClient", url = "http://localhost:45678")
+public interface ClientWithUrl {
+    @GetMapping("/feignaop/server")
+    String api();
+}
+```  
+An AOP aspect targeting `feign.Client` implementations stops working for this client—even though `feign.Client` is an interface both `LoadBalancerFeignClient` (used with Ribbon) and `ApacheHttpClient` (direct HTTP client) implement.  
+
+
+#### Why It Fails: Beans vs. Plain Objects  
+Spring AOP only intercepts **beans managed by the Spring container**. When `url` is set:  
+- `LoadBalancerFeignClient` (a bean) delegates to `ApacheHttpClient` (**not a bean**—it’s instantiated directly in `HttpClientFeignLoadBalancedConfiguration`).  
+- Thus, `ApacheHttpClient` isn’t a Spring-managed bean, so AOP can’t intercept it.  
+
+
+#### Fixes and Lessons  
+1. **Target `@FeignClient` Instead (Partial Fix)**:  
+   Using `@within(org.springframework.cloud.openfeign.FeignClient)` intercepts the Feign interface methods—but this targets API methods, not the underlying `feign.Client#execute` logic.  
+   ```java
+   @Before("@within(org.springframework.cloud.openfeign.FeignClient)")
+   public void beforeFeignInterface(JoinPoint pjp) {
+       log.info("Intercepting Feign interface: {} with args: {}", pjp, pjp.getArgs());
+   }
+   ```  
+
+2. **Make `ApacheHttpClient` a Bean (Proper Fix)**:  
+   Exclude Ribbon (`spring-cloud-starter-netflix-ribbon`) to force Spring to use `ApacheHttpClient` as a bean. Then, switch to JDK dynamic proxy (since `ApacheHttpClient` is `final`, CGLIB can’t proxy it):  
+   ```properties
+   spring.aop.proxy-target-class=false
+   ```  
+
+
+### 1.2 Configuration Precedence in Spring Boot  
+Spring Boot’s auto-configuration streamlines setup but obscures **which configuration source takes precedence**. For example:  
+- An `application.properties` sets `management.server.port=45679`, but an environment variable `MANAGEMENT_SERVER_PORT=12345` overrides it.  
+
+
+#### How Configuration Sources Work  
+Spring’s `Environment` abstracts configuration into `PropertySource` objects, ordered by priority:  
+1. `ConfigurationPropertySourcesPropertySource` (proxy for merged sources)  
+2. `SystemProperties` (JVM args like `-Duser.name=...`)  
+3. `SystemEnvironment` (OS environment variables)  
+4. `application.properties`/`application.yml`  
+
+To debug, inspect `PropertySource` order:  
+```java
+@Autowired
+private StandardEnvironment env;
+
+@PostConstruct
+public void logPropertySources() {
+    env.getPropertySources().forEach(source -> {
+        log.info("Property source: {}", source.getName());
+    });
+}
+```  
+
+
+#### Key Lesson  
+**Never assume a single configuration source is “truth.”** Use `Environment#getProperty` to resolve values and validate with tools like `@Value` or runtime logs.  
+
+
+## 2. Debugging in Production: Strategies for Complex Environments  
+Production issues demand speed and precision. Let’s break down tactics by environment and key principles.  
+
+
+### 2.1 Environment-Specific Debugging  
+| Environment   | Tools & Approach                                                                 |  
+|---------------|---------------------------------------------------------------------------------|  
+| **Development** | Full debugging (IDE breakpoints, local logs).                                   |  
+| **Testing**    | Remote profiling (Arthas, jvisualvm) + scenario replication (load testing).     |  
+| **Production** | Limited tools—focus on **monitoring, logs, and snapshots** (no direct debugging). |  
+
+
+### 2.2 Production-Centric Toolchain  
+- **Monitoring Layers**:  
+  - Host: CPU, memory, disk (use `top`, `vmstat`).  
+  - Middleware: Database/Redis metrics (Prometheus exporters).  
+  - Application: JVM stats (Micrometer + Grafana), request tracing.  
+- **Logging**: Ensure `ERROR`/`WARN`/`INFO` levels (avoid `DEBUG` in production).  
+- **Snapshots**: Enable heap dumps (`-XX:+HeapDumpOnOutOfMemoryError`) for OOM analysis.  
+
+
+### 2.3 Troubleshooting Workflow  
+1. **Categorize the Issue**:  
+   - Code bug (rollback to last known good version).  
+   - External dependency (database, network).  
+   - Resource limit (CPU spike, memory leak).  
+
+2. **Use the Right Tools**:  
+   - CPU: `top -Hp <pid>` → `jstack` (find hot threads).  
+   - Memory: Heap dump + MAT (analyze dominator trees).  
+   - Network: `tcpdump`, `ping` (isolate latency/connectivity issues).  
+
+3. **Key Insights**:  
+   - *Resource interdependencies*: High CPU from GC can cause memory leaks.  
+   - *Trust monitoring*: If metrics show a resource bottleneck, act on it (don’t second-guess).  
+
+
+## 3. Polyglot Persistence: MySQL + NoSQL for Scalability  
+No single database solves all problems. Let’s compare MySQL with Redis, InfluxDB, and Elasticsearch—then design a hybrid architecture.  
+
+
+### 3.1 Redis vs MySQL: Caching vs Transactional Storage  
+Redis excels at **single-key operations** (10x faster than MySQL for random reads). But it struggles with key scanning (O(n) complexity).  
+
+#### Test Case: 100k Random Reads  
+- Redis: 14,008 QPS, 5ms 90th percentile latency.  
+- MySQL (with indexed `name` column): 1,460 QPS, 61ms 90th percentile latency.  
+
+**Rule**: Use Redis for caching; MySQL for transactional consistency.  
+
+
+### 3.2 InfluxDB vs MySQL: Time-Series Aggregation  
+InfluxDB crushes MySQL for **time-series aggregation** (e.g., 10x faster for 60-day metric rollups).  
+
+#### Test Case: 10M Data Points Aggregated by Hour  
+- InfluxDB: 980ms query time.  
+- MySQL: 28,919ms query time.  
+
+**Rule**: Use InfluxDB for monitoring/metrics; MySQL for transactional data.  
+
+
+### 3.3 Elasticsearch vs MySQL: Full-Text Search  
+Elasticsearch’s inverted index enables **fast text search** (100x faster than MySQL for keyword queries). But it’s slow for frequent updates.  
+
+#### Test Case: 400k News Articles with Full-Text Search  
+- Elasticsearch: 48ms query time.  
+- MySQL (with `LIKE '%keyword%'`): 6,637ms query time.  
+
+**Rule**: Use Elasticsearch for search; MySQL for OLTP.  
+
+
+### 3.4 Composite Architecture: MySQL + Redis + InfluxDB + ES  
+Design a hybrid system to leverage each database’s strengths:  
+
+```mermaid
+flowchart LR
+    A[Sync Write Service] --> B[MySQL Sharded Tables<br>Transactional Data]
+    A --> C[MySQL Index Tables<br>Simple Queries → Primary Keys]
+    A --> D[MQ Event]
+    D --> E[Async Write Service]
+    E --> F[Redis<br>Caching]
+    E --> G[InfluxDB<br>Time-Series Metrics]
+    E --> H[Elasticsearch<br>Full-Text Search]
+    I[Query Service] --> J{Route by Query Type}
+    J -->|Primary Key| B
+    J -->|Simple Filters| C
+    J -->|Text Search| H
+    J -->|Metrics| G
+    J -->|Cached Data| F
+```  
+
+- **MySQL**: Core transactional data (sharded for scale) + lightweight index tables.  
+- **Redis**: High-speed caching for frequent reads.  
+- **InfluxDB**: Time-series metrics (e.g., monitoring dashboards).  
+- **Elasticsearch**: Full-text search and historical data analysis.  
+
+
+## Conclusion  
+Mastering Java business development means:  
+1. Demystifying Spring’s complexity (AOP, configuration precedence).  
+2. Adopting disciplined production debugging (monitoring, logging, toolchains).  
+3. Designing polyglot data systems that leverage each database’s strengths.  
+
+Explore the [companion code](https://github.com/JosephZhu1983/java-common-mistakes) to practice these concepts. Every failure is a lesson—use these insights to build resilient, scalable applications.  
+

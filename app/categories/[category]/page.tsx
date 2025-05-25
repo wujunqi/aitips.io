@@ -1,4 +1,3 @@
-import { genPageMetadata } from 'app/seo'
 import { allBlogs } from 'contentlayer/generated'
 import { notFound } from 'next/navigation'
 import { Container } from '~/components/ui/container'
@@ -22,13 +21,18 @@ export async function generateStaticParams() {
   }))
 }
 
-export async function generateMetadata({ params }: { params: { category: string } }) {
+export async function generateMetadata(props: { params: Promise<{ category: string }> }) {
+  const params = await props.params
   // 分类首字母大写显示
   const formattedCategory = params.category.charAt(0).toUpperCase() + params.category.slice(1)
-  return genPageMetadata({ title: `${formattedCategory} - 文章分类` })
+  return {
+    title: `${formattedCategory} - 文章分类`,
+    description: `浏览 ${formattedCategory} 分类下的所有文章`,
+  }
 }
 
-export default function CategoryPage({ params }: { params: { category: string } }) {
+export default async function CategoryPage(props: { params: Promise<{ category: string }> }) {
+  const params = await props.params
   const category = params.category.toLowerCase()
 
   // 筛选该分类下的所有文章
@@ -61,7 +65,7 @@ export default function CategoryPage({ params }: { params: { category: string } 
       posts={posts}
       initialDisplayPosts={initialDisplayPosts}
       pagination={pagination}
-      title={`${formattedCategory}分类文章`}
+      title={`${formattedCategory} Category`}
     />
   )
-}
+} 

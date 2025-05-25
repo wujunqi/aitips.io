@@ -1,0 +1,372 @@
+---
+title: "Building a MiniTomcat: Custom Class Loaders, NIO, and Session Management"
+date: "2025-05-25"
+tags: ["Java", "Tomcat", "ClassLoader", "NIO", "Session Management"]
+series: "I will take you to write a MiniTomcat"
+categories: "backend"
+summary: "Dive into building a MiniTomcat by implementing custom class loaders for app isolation, switching to NIO for concurrency, and adding session/cookie handling. Learn core Java EE concepts through hands-on development."
+images:
+  [
+    "/static/images/banners/182.jpeg",
+  ]
+authors: ["default"]
+---
+
+# Building a MiniTomcat: Custom Class Loaders, NIO, and Session Management  
+
+In this installment of our *MiniTomcat* series, we tackle three critical areas of server development: **custom class loaders** for application isolation, **NIO (Non-Blocking I/O)** for better concurrency, and **session/cookie management** for stateful interactions. By the end, you’ll understand how these components work together in real-world Java application servers like Tomcat—all through hands-on implementation.  
+
+
+## Part 1: Custom Class Loaders for Application Isolation  
+
+Java’s class loading mechanism is fundamental to how the JVM manages code execution. Let’s start by understanding why default class loaders aren’t enough for a multi-application server like MiniTomcat.  
+
+
+### Java Class Loading Basics: The Parent Delegation Model  
+Java uses a *parent delegation model* for class loading:  
+1. When a class loader needs to load a class, it first delegates to its parent loader.  
+2. Only if the parent can’t load the class does the child attempt to load it.  
+
+This ensures core Java classes (e.g., `java.lang.Object`) are never overridden. But for a server hosting multiple web apps, we need:  
+- **Isolation**: Apps can use different versions of the same class without conflict.  
+- **Shared dependencies**: Apps can share common libraries.  
+- **Separation from the server**: App code shouldn’t interfere with MiniTomcat’s internal classes.  
+
+
+### Why Custom Class Loaders?  
+MiniTomcat must load classes for multiple apps while keeping them isolated. The default `AppClassLoader` can’t distinguish between app-specific classes, so we build two custom loaders:  
+- `CommonClassLoader`: Loads MiniTomcat’s internal libraries (from `lib/`).  
+- `WebappClassLoader`: Loads app-specific classes (from `WEB-INF/classes/` for each app).  
+
+
+### Implementing Custom Loaders  
+
+#### Step 1: Define the `Loader` Interface  
+First, abstract the loading behavior with a `Loader` interface:  
+
+```java
+package com.minit;
+public interface Loader {
+    Container getContainer();
+    void setContainer(Container container);
+    String getPath();
+    void setPath(String path);
+    String getDocbase();
+    void setDocbase(String docbase);
+    ClassLoader getClassLoader();
+    String getInfo();
+    void addRepository(String repository);
+    String[] findRepositories();
+    void start();
+    void stop();
+}
+```  
+
+
+#### Step 2: `CommonClassLoader` for Server Libraries  
+`CommonClassLoader` loads MiniTomcat’s shared libraries from the `lib/` directory. It extends `URLClassLoader` and overrides `loadClass()` to control delegation:  
+
+```java
+package com.minit.core;
+public class CommonClassLoader extends URLClassLoader {
+    protected boolean delegate = false;
+    private ClassLoader parent = null;
+    private ClassLoader system = null;
+
+    public CommonClassLoader(URL[] urls, ClassLoader parent) {
+        super(urls, parent);
+        this.parent = parent;
+        system = getSystemClassLoader();
+    }
+
+    @Override
+    public Class&lt;?&gt; loadClass(String name, boolean resolve) throws ClassNotFoundException {
+        // 1. Try system class loader (to protect Java core classes)
+        try {
+            return system.loadClass(name);
+        } catch (ClassNotFoundException e) { /* Ignore */ }
+
+        // 2. Delegate to parent if enabled
+        if (delegate) {
+            ClassLoader loader = (parent != null) ? parent : system;
+            try {
+                return loader.loadClass(name);
+            } catch (ClassNotFoundException e) { /* Ignore */ }
+        }
+
+        // 3. Load from local repositories (lib/)
+        try {
+            return findClass(name);
+        } catch (ClassNotFoundException e) { /* Ignore */ }
+
+        // 4. Fall back to parent (if not delegating)
+        if (!delegate) {
+            ClassLoader loader = (parent != null) ? parent : system;
+            return loader.loadClass(name);
+        }
+
+        throw new ClassNotFoundException(name);
+    }
+}
+```  
+
+
+#### Step 3: `WebappClassLoader` for App Isolation  
+`WebappClassLoader` loads classes from an app’s `WEB-INF/classes/` directory. It follows a similar pattern but prioritizes app-specific classes *before* delegating:  
+
+```java
+package com.minit.core;
+public class WebappClassLoader extends URLClassLoader {
+    protected boolean delegate = false;
+    private ClassLoader parent = null;
+    private ClassLoader system = null;
+
+    public WebappClassLoader(URL[] urls, ClassLoader parent) {
+        super(urls, parent);
+        this.parent = parent;
+        system = getSystemClassLoader();
+    }
+
+    @Override
+    public Class&lt;?&gt; loadClass(String name, boolean resolve) throws ClassNotFoundException {
+        // 1. Try system class loader (protect Java core)
+        try {
+            return system.loadClass(name);
+        } catch (ClassNotFoundException e) { /* Ignore */ }
+
+        // 2. Delegate to parent only if enabled (breaks parent delegation by default)
+        if (delegate) {
+            ClassLoader loader = (parent != null) ? parent : system;
+            try {
+                return loader.loadClass(name);
+            } catch (ClassNotFoundException e) { /* Ignore */ }
+        }
+
+        // 3. Load from app's WEB-INF/classes/
+        try {
+            return findClass(name);
+        } catch (ClassNotFoundException e) { /* Ignore */ }
+
+        // 4. Fall back to parent (if not delegating)
+        if (!delegate) {
+            ClassLoader loader = (parent != null) ? parent : system;
+            return loader.loadClass(name);
+        }
+
+        throw new ClassNotFoundException(name);
+    }
+}
+```  
+
+
+#### Project Structure Adjustments  
+We reorganize the project to separate server and app resources:  
+
+```
+MiniTomcat
+├─ src/...          # Server code
+├─ webapps/         # Hosts multiple apps (app1, app2, ...)
+│  ├─ app1/
+│  │  ├─ WEB-INF/
+│  │  │  ├─ classes/  # App1's classes
+│  ├─ app2/...
+├─ lib/             # MiniTomcat's shared libraries (loaded by CommonClassLoader)
+```  
+
+
+## Part 2: Switching to NIO for Concurrency  
+
+Traditional BIO (Blocking I/O) uses one thread per connection, which scales poorly under high load. NIO allows a single thread to manage multiple connections non-blockingly.  
+
+
+### BIO vs NIO: A Quick Comparison  
+- **BIO**: Threads block waiting for I/O (e.g., `ServerSocket.accept()` or `InputStream.read()`). One thread per connection.  
+- **NIO**: Threads work with *non-blocking channels* and a *selector* to monitor multiple channels for I/O events. One thread can handle thousands of connections.  
+
+
+### NIO Core Concepts  
+- **Channel**: Represents a connection (e.g., `ServerSocketChannel`, `SocketChannel`).  
+- **Selector**: Monitors channels for events (connect, read, write).  
+- **Buffer**: Stores data for reading/writing (e.g., `ByteBuffer`).  
+
+
+### Tomcat’s NIO Architecture: `NioEndPoint`  
+Tomcat’s `NioEndPoint` uses a *Reactor pattern* to manage connections:  
+
+```mermaid
+flowchart LR
+    A[Client Connections] --> B[Acceptor Thread]
+    B --> C[Poller Thread (Selector)]
+    C --> D[Executor Thread Pool]
+    D --> E[Process Requests]
+```  
+
+1. **Acceptor**: Accepts new connections and registers them with the `Poller`.  
+2. **Poller**: Uses a `Selector` to monitor channels for read/write events.  
+3. **Executor**: Processes events (e.g., request handling) in a thread pool.  
+
+
+### Simplified NIO Server Code  
+A basic NIO server uses `ServerSocketChannel` and `Selector`:  
+
+```java
+Selector selector = Selector.open();
+ServerSocketChannel serverChannel = ServerSocketChannel.open();
+serverChannel.bind(new InetSocketAddress(PORT));
+serverChannel.configureBlocking(false); // Non-blocking mode
+serverChannel.register(selector, SelectionKey.OP_ACCEPT);
+
+while (!stop) {
+    selector.select(); // Wait for events
+    Set&lt;SelectionKey&gt; keys = selector.selectedKeys();
+    for (SelectionKey key : keys) {
+        if (key.isAcceptable()) {
+            handleAccept(key); // Accept new connection
+        } else if (key.isReadable()) {
+            handleRead(key);   // Read data
+        }
+    }
+    keys.clear();
+}
+```  
+
+In `handleAccept()`, we accept the connection, configure it as non-blocking, and register it with the selector for read events:  
+
+```java
+private void handleAccept(SelectionKey key) throws IOException {
+    ServerSocketChannel serverChannel = (ServerSocketChannel) key.channel();
+    SocketChannel clientChannel = serverChannel.accept();
+    clientChannel.configureBlocking(false);
+    clientChannel.register(selector, SelectionKey.OP_READ);
+}
+```  
+
+
+## Part 3: Request Handling & Session Management  
+
+Web apps need to handle request parameters, cookies, and sessions for stateful interactions.  
+
+
+### Parsing Request Parameters  
+Requests can send parameters via:  
+- **Query string** (for GET: `/?name=Alice&age=30`).  
+- **Request body** (for POST: `application/x-www-form-urlencoded`).  
+
+
+#### Step 1: Parse Query Strings  
+In `HttpRequest.parseRequestLine()`, split the URI at `?` to extract the query string:  
+
+```java
+private void parseRequestLine() {
+    int question = requestLine.indexOf("?");
+    if (question >= 0) {
+        queryString = new String(requestLine.uri, question + 1, requestLine.uriEnd - question - 1);
+        uri = new String(requestLine.uri, 0, question);
+    } else {
+        queryString = null;
+        uri = new String(requestLine.uri, 0, requestLine.uriEnd);
+    }
+}
+```  
+
+
+#### Step 2: Parse POST Body  
+For POST requests, read the request body and decode parameters:  
+
+```java
+protected void parseParameters() {
+    // Handle query string and POST body
+    String contentType = getContentType();
+    if ("POST".equals(getMethod()) && "application/x-www-form-urlencoded".equals(contentType)) {
+        int contentLength = getContentLength();
+        byte[] body = new byte[contentLength];
+        ServletInputStream is = getInputStream();
+        is.read(body); // Read entire body
+        parseParameters(parameters, body, encoding); // Decode parameters
+    }
+}
+```  
+
+
+### Cookie & Session Management  
+HTTP is stateless, so sessions let servers track user state. Sessions are tied to a `JSESSIONID` (stored in a cookie or URL).  
+
+
+#### Step 1: Parse Cookies from Requests  
+Extract cookies from the `Cookie` header:  
+
+```java
+private Cookie[] parseCookieHeader(String header) {
+    ArrayList&lt;Cookie&gt; cookies = new ArrayList&lt;&gt;();
+    String[] cookiePairs = header.split(";");
+    for (String pair : cookiePairs) {
+        String[] parts = pair.trim().split("=");
+        if (parts.length == 2) {
+            cookies.add(new Cookie(parts[0], parts[1]));
+        }
+    }
+    return cookies.toArray(new Cookie[0]);
+}
+```  
+
+
+#### Step 2: Manage Sessions  
+Sessions are stored in a server-side map (keyed by `JSESSIONID`). When a client requests a session:  
+
+- If no `JSESSIONID` exists, create a new session and send the ID in a `Set-Cookie` header.  
+- If a `JSESSIONID` exists, retrieve the existing session.  
+
+```java
+public class HttpConnector {
+    public static Map<String, HttpSession> sessions = new ConcurrentHashMap<>();
+
+    public static Session createSession() {
+        Session session = new Session();
+        String sessionId = generateSessionId(); // Random ID
+        session.setId(sessionId);
+        sessions.put(sessionId, session);
+        return session;
+    }
+
+    private static String generateSessionId() {
+        // Generate a random 16-byte ID (simplified example)
+        Random random = new Random();
+        byte[] bytes = new byte[16];
+        random.nextBytes(bytes);
+        return Base64.getEncoder().encodeToString(bytes);
+    }
+}
+```  
+
+In `HttpRequest.getSession()`:  
+
+```java
+public HttpSession getSession(boolean create) {
+    if (session != null) return session;
+    String sessionId = getSessionIdFromCookieOrURL(); // Extract JSESSIONID
+    if (sessionId != null) {
+        session = HttpConnector.sessions.get(sessionId);
+        if (session != null) return session;
+    }
+    if (create) {
+        session = HttpConnector.createSession();
+        addSessionCookieToResponse(session.getId()); // Send Set-Cookie header
+    }
+    return session;
+}
+```  
+
+
+## Summary & Next Steps  
+
+In this guide, we:  
+- Implemented **custom class loaders** to isolate web apps and share server libraries.  
+- Explored **NIO** to handle multiple connections efficiently.  
+- Added **session/cookie support** for stateful interactions.  
+
+These components mirror how production servers like Tomcat work under the hood. In future installments, we’ll refine error handling, add filters, and optimize performance.  
+
+To explore the code, check out the [MiniTomcat repository](https://gitee.com/yaleguo1/minit-learning-demo) (adapted for reference).  
+
+
+**Stay tuned** for the next chapter, where we’ll dive deeper into request processing pipelines!

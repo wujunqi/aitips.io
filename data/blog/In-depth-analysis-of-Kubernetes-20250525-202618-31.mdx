@@ -1,0 +1,323 @@
+---
+title: "Mastering Kubernetes Controllers: From Custom Resources to CSI Plugins"
+date: "2025-05-25"
+tags: ["Kubernetes", "Controllers", "Custom Resources", "Deployment", "CSI"]
+series: "Deep Dive into Kubernetes"
+categories: "backend"
+summary: "Explore Kubernetes' controller pattern through custom controllers, Deployment/ReplicaSet, and CSI plugins. Learn how to extend Kubernetes with declarative APIs, manage application lifecycles, and integrate storage systems."
+images:
+  [
+    '/static/images/banners/93.jpeg',
+  ]
+authors: ['default']
+---
+
+Kubernetes revolutionized container orchestration with its **controller pattern**—a declarative approach where systems automatically reconcile "desired state" with "actual state." This pattern powers core features like Deployments, ReplicaSets, and extensibility points like Custom Resource Definitions (CRDs) and Container Storage Interface (CSI) plugins. In this guide, we’ll dissect three critical implementations of the controller pattern: *custom controllers for CRDs*, *Deployment/ReplicaSet for application lifecycle management*, and *CSI plugins for storage integration*.  
+
+
+### 1. Building Custom Controllers for CRDs  
+Kubernetes’ extensibility starts with **Custom Resource Definitions (CRDs)**, which let you define new API resources. To act on these resources, you need a *custom controller*—a service that watches CRD instances and reconciles their state.  
+
+
+#### Key Concepts: Informer, Work Queue, Control Loop  
+A custom controller’s architecture relies on three pillars:  
+- **Informer**: Maintains a local cache of API objects (via `ListAndWatch`) and triggers event handlers for changes (create/update/delete).  
+- **Work Queue**: Buffers object keys to decouple event processing from API server load.  
+- **Control Loop**: Processes work queue items to reconcile desired state (from CRD) with actual state (from external systems like cloud providers).  
+
+
+#### Example: Network CRD Controller  
+Let’s build a controller for a `Network` CRD (representing network configurations).  
+
+##### Step 1: Initialize Clients and Informers  
+The `main` function sets up Kubernetes and CRD clients, then creates an `Informer` for `Network` resources:  
+```go
+func main() {
+  // Build Kubernetes and CRD clients
+  cfg, _ := clientcmd.BuildConfigFromFlags(masterURL, kubeconfig)
+  kubeClient, _ := kubernetes.NewForConfig(cfg)
+  networkClient, _ := clientset.NewForConfig(cfg)
+
+  // Create Informer for Network resources
+  networkInformerFactory := informers.NewSharedInformerFactory(networkClient, resyncPeriod)
+  networkInformer := networkInformerFactory.Samplecrd().V1().Networks()
+
+  // Initialize controller with clients and informer
+  controller := NewController(kubeClient, networkClient, networkInformer)
+
+  // Start informer and controller
+  go networkInformerFactory.Start(stopCh)
+  controller.Run(2, stopCh)
+}
+```  
+
+##### Step 2: Register Event Handlers  
+The controller registers handlers for `Add`, `Update`, and `Delete` events, enqueuing resource keys (`&lt;namespace&gt;/&lt;name&gt;`) into a work queue:  
+```go
+func NewController(...) *Controller {
+  // ... initialize controller fields ...
+
+  networkInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+    AddFunc:    controller.enqueueNetwork,
+    UpdateFunc: controller.enqueueNetworkIfChanged,
+    DeleteFunc: controller.enqueueNetworkForDelete,
+  })
+
+  return controller
+}
+
+// enqueueNetwork adds the resource key to the work queue
+func (c *Controller) enqueueNetwork(obj interface{}) {
+  key, _ := cache.MetaNamespaceKeyFunc(obj)
+  c.workqueue.Add(key)
+}
+```  
+
+##### Step 3: Reconcile Logic in the Control Loop  
+The control loop processes work queue items, fetching the `Network` from the informer’s cache and reconciling with an external system (e.g., Neutron for networking):  
+```go
+func (c *Controller) syncHandler(key string) error {
+  namespace, name, _ := cache.SplitMetaNamespaceKey(key)
+  network, err := c.networksLister.Networks(namespace).Get(name)
+
+  if errors.IsNotFound(err) {
+    // Handle deletion: call external API to delete the network
+    neutron.Delete(namespace, name)
+    return nil
+  }
+
+  // Reconcile desired state (Network spec) with actual state (Neutron)
+  actualNetwork, exists := neutron.Get(namespace, name)
+  if !exists {
+    neutron.Create(namespace, name, network.Spec)
+  } else if !reflect.DeepEqual(actualNetwork, network.Spec) {
+    neutron.Update(namespace, name, network.Spec)
+  }
+
+  return nil
+}
+```  
+
+
+### 2. Deployment & ReplicaSet: The Two-Tier Controller Pattern  
+Deployments are Kubernetes’ flagship controller for managing application lifecycles. They rely on a *two-tier* control pattern:  
+- **Deployment** manages *versions* of your application (via ReplicaSets).  
+- **ReplicaSet** manages *replica counts* of Pods for a single version.  
+
+
+#### Rolling Updates & Rollbacks  
+When you update a Deployment (e.g., changing a container image), the Deployment controller creates a new ReplicaSet and *rolls out* changes by scaling new ReplicaSets up and old ones down.  
+
+```bash
+# Update a Deployment's container image
+kubectl set image deployment/nginx-deployment nginx=nginx:1.9.1
+
+# Watch rollout status
+kubectl rollout status deployment/nginx-deployment
+```  
+
+If an update fails, roll back to a previous version:  
+```bash
+# View deployment history
+kubectl rollout history deployment/nginx-deployment
+
+# Roll back to the last successful version
+kubectl rollout undo deployment/nginx-deployment
+
+# Roll back to a specific version
+kubectl rollout undo deployment/nginx-deployment --to-revision=2
+```  
+
+
+#### Pause/Resume for Controlled Updates  
+Use `kubectl rollout pause` to freeze a Deployment during updates (e.g., for multiple config changes), then `resume` to trigger a single rollout:  
+```bash
+kubectl rollout pause deployment/nginx-deployment
+# Make multiple changes (e.g., image, resources)
+kubectl rollout resume deployment/nginx-deployment
+```  
+
+
+### 3. Building CSI Plugins for Storage Integration  
+Kubernetes’ **Container Storage Interface (CSI)** standardizes storage integration. A CSI plugin exposes three gRPC services:  
+- **Identity**: Advertises the plugin’s name and capabilities.  
+- **Controller**: Manages volume lifecycle (provision, attach).  
+- **Node**: Manages volume mounting on nodes.  
+
+
+#### Example: DigitalOcean Block Storage CSI Plugin  
+Let’s implement a CSI plugin for DigitalOcean’s block storage.  
+
+##### Step 1: Identity Service  
+The `GetPluginInfo` method advertises the plugin’s name (`com.digitalocean.csi.dobs`) and version:  
+```go
+func (d *Driver) GetPluginInfo(ctx context.Context, req *csi.GetPluginInfoRequest) (*csi.GetPluginInfoResponse, error) {
+  return &csi.GetPluginInfoResponse{
+    Name:          "com.digitalocean.csi.dobs",
+    VendorVersion: "v0.2.0",
+  }, nil
+}
+```  
+
+##### Step 2: Controller Service (Provision & Attach)  
+- **CreateVolume**: Calls DigitalOcean’s API to create a block storage volume:  
+  ```go
+  func (d *Driver) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest) (*csi.CreateVolumeResponse, error) {
+    volReq := &godo.VolumeCreateRequest{
+      Region:        d.region,
+      Name:          req.Name,
+      SizeGigaBytes: req.CapacityRange.RequestedBytes / GB,
+    }
+    vol, _, err := d.doClient.Storage.CreateVolume(ctx, volReq)
+    return &csi.CreateVolumeResponse{Volume: &csi.Volume{Id: vol.ID}}, nil
+  }
+  ```  
+
+- **ControllerPublishVolume**: Attaches the volume to a node (Droplet in DigitalOcean):  
+  ```go
+  func (d *Driver) ControllerPublishVolume(ctx context.Context, req *csi.ControllerPublishVolumeRequest) (*csi.ControllerPublishVolumeResponse, error) {
+    dropletID, _ := strconv.Atoi(req.NodeId)
+    _, err := d.doClient.StorageActions.Attach(ctx, req.VolumeId, dropletID)
+    return &csi.ControllerPublishVolumeResponse{}, nil
+  }
+  ```  
+
+##### Step 3: Node Service (Mount)  
+- **NodeStageVolume**: Formats and mounts the volume to a staging directory:  
+  ```go
+  func (d *Driver) NodeStageVolume(ctx context.Context, req *csi.NodeStageVolumeRequest) (*csi.NodeStageVolumeResponse, error) {
+    vol, _ := d.doClient.Storage.GetVolume(ctx, req.VolumeId)
+    source := getDiskSource(vol.Name)
+    if err := d.mounter.Format(source, "ext4"); err != nil {
+      return nil, status.Error(codes.Internal, err.Error())
+    }
+    if err := d.mounter.Mount(source, req.StagingTargetPath, "ext4", nil); err != nil {
+      return nil, status.Error(codes.Internal, err.Error())
+    }
+    return &csi.NodeStageVolumeResponse{}, nil
+  }
+  ```  
+
+- **NodePublishVolume**: Binds the staging directory to the Pod’s volume path:  
+  ```go
+  func (d *Driver) NodePublishVolume(ctx context.Context, req *csi.NodePublishVolumeRequest) (*csi.NodePublishVolumeResponse, error) {
+    if err := d.mounter.Mount(req.StagingTargetPath, req.TargetPath, "ext4", nil); err != nil {
+      return nil, status.Error(codes.Internal, err.Error())
+    }
+    return &csi.NodePublishVolumeResponse{}, nil
+  }
+  ```  
+
+
+#### Deploying the CSI Plugin  
+CSI plugins run in two components:  
+- **DaemonSet**: Runs on every node to provide Node services (mounting).  
+- **StatefulSet**: Runs a single instance to provide Controller services (provisioning/attaching), paired with sidecars like `csi-provisioner` and `csi-attacher`.  
+
+```yaml
+# DaemonSet for Node service
+kind: DaemonSet
+apiVersion: apps/v1beta2
+metadata:
+  name: csi-do-node
+  namespace: kube-system
+spec:
+  template:
+    spec:
+      containers:
+        - name: csi-do-plugin
+          image: digitalocean/do-csi-plugin:v0.2.0
+          volumeMounts:
+            - name: pods-mount-dir
+              mountPath: /var/lib/kubelet
+              mountPropagation: Bidirectional
+            # ... other mounts ...
+
+# StatefulSet for Controller service
+kind: StatefulSet
+apiVersion: apps/v1beta1
+metadata:
+  name: csi-do-controller
+  namespace: kube-system
+spec:
+  replicas: 1
+  template:
+    spec:
+      containers:
+        - name: csi-do-plugin
+          image: digitalocean/do-csi-plugin:v0.2.0
+        - name: csi-provisioner
+          image: quay.io/k8scsi/csi-provisioner:v0.3.0
+        - name: csi-attacher
+          image: quay.io/k8scsi/csi-attacher:v0.3.0
+```  
+
+
+### Conclusion: The Power of the Controller Pattern  
+Kubernetes’ controller pattern is the backbone of its declarative model. Whether you’re building custom controllers for new resources, managing application lifecycles with Deployments, or integrating storage via CSI, the pattern remains the same: *watch desired state, observe actual state, reconcile differences*.  
+
+- **Custom Controllers** extend Kubernetes with new APIs and business logic.  
+- **Deployment/ReplicaSet** automate application scaling, updates, and rollbacks.  
+- **CSI Plugins** standardize storage integration across cloud providers.  
+
+By mastering these implementations, you unlock Kubernetes’ full potential to automate complex infrastructure and application workflows.  
+
+
+### Visual Aids (Mermaid Diagrams)  
+
+#### Custom Controller Workflow  
+```mermaid
+flowchart LR
+    A[APIServer] --> B[Reflector (ListAndWatch)]
+    B --> C[Delta FIFO Queue]
+    C --> D[Informer]
+    D --> E[Local Cache (Store)]
+    D --> F[ResourceEventHandler]
+    F --> G[Work Queue]
+    G --> H[Control Loop]
+    H --> I[Reconcile Logic&lt;br /&gt;(Desired vs Actual State)]
+```  
+
+#### Deployment & ReplicaSet Relationship  
+```mermaid
+flowchart TB
+    D[Deployment] --> R1[ReplicaSet v1]
+    D --> R2[ReplicaSet v2]
+    R1 --> P1[Pod 1]
+    R1 --> P2[Pod 2]
+    R1 --> P3[Pod 3]
+    R2 --> P4[Pod 4]
+    R2 --> P5[Pod 5]
+    R2 --> P6[Pod 6]
+```  
+
+#### CSI Volume Lifecycle (Sequence)  
+```mermaid
+sequenceDiagram
+    participant User as User (PVC)
+    participant Provisioner as External Provisioner
+    participant CSI as CSI Controller (Identity/Controller)
+    participant Attacher as External Attacher
+    participant Kubelet as Kubelet (CSI Node)
+    participant DO as DigitalOcean API
+
+    User->>Provisioner: Create PVC (StorageClass: do-block-storage)
+    Provisioner->>CSI: CreateVolume
+    CSI->>DO: Create Volume
+    DO-->>CSI: Volume ID
+    CSI-->>Provisioner: Volume Info
+    Provisioner-->>User: PV Bound to PVC
+
+    User->>Kubelet: Create Pod (uses PVC)
+    Kubelet->>Attacher: VolumeAttachment (Node: hostA)
+    Attacher->>CSI: ControllerPublishVolume (Node: hostA)
+    CSI->>DO: Attach Volume to hostA
+    DO-->>CSI: Attachment Confirm
+    CSI-->>Attacher: Attachment Done
+
+    Kubelet->>CSI: NodeStageVolume (Staging)
+    CSI->>Kubelet: Format & Mount to Staging
+    Kubelet->>CSI: NodePublishVolume (Target)
+    CSI->>Kubelet: Mount Staging to Target
+    Kubelet->>User: Pod Running with Volume
+```

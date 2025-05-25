@@ -1,0 +1,363 @@
+---
+title: 'Building a Programming Language: Environment, VM Implementation, and IR Optimization'
+date: '2024-09-30'
+tags: ['TypeScript', 'C', 'Compiler', 'Virtual Machine', 'IR Optimization']
+series: 'Crafting a Programming Language'
+categories: 'compiler'
+summary: 'This guide walks through building a programming language, covering TypeScript/C tooling, virtual machine implementation (from TypeScript to C), and intermediate representation (IR) optimizations like dead code elimination and loop-invariant code motion.'
+images:
+  [
+    '/static/images/banners/5.jpeg',
+  ]
+authors: ['default']
+---
+
+# Building a Programming Language: Environment, VM Implementation, and IR Optimization  
+
+Creating a programming language involves tackling complex systems—compilers, virtual machines (VMs), and optimizations. In this guide, we’ll break down how to build these components using **TypeScript** for rapid iteration, **C** for system-level performance, and assembly for low-level execution. We’ll start with tooling, then dive into VM implementation, and finally explore intermediate representation (IR) optimizations.  
+
+
+## Part 1: Tooling & Environment Setup  
+
+To build our language, we use two key languages: TypeScript (for compiler frontend/VM prototyping) and C (for high-performance runtime/VM). Let’s set up your environment.  
+
+
+### TypeScript: Rapid Prototyping for Compilers  
+TypeScript is ideal for early-stage development—its type system and modern syntax speed up iteration. Here’s how to get started:  
+
+1. **Learn by Doing**: The best way to master TypeScript is to *use it*. Build small components (e.g., a class modeling assembly registers) to develop muscle memory. For example, defining a register with 32/64-bit constraints becomes intuitive with practice:  
+   ```typescript
+   class Register extends Operand {
+     bits: 32 | 64 = 32; // Leverage union types for valid bit sizes
+   }
+   ```  
+
+2. **Leverage Resources**: For structured learning, refer to the [TypeScript Handbook](https://www.typescriptlang.org/docs/handbook/intro.html). For quick problem-solving, search community forums (e.g., Stack Overflow) or GitHub discussions.  
+
+3. **Rely on Intuition**: Experienced developers often “guess” language features (e.g., using union types for `32|64` bit registers). Test ideas—TypeScript’s type checker will validate them.  
+
+
+#### Environment Setup:  
+- Install [Node.js](https://nodejs.org/) (executes TypeScript via `tsc`).  
+- Globally install TypeScript: `npm install -g typescript`.  
+- Clone the example repository (modeled after GitHub for North American context):  
+  ```bash
+  git clone https://github.com/your-username/craft-a-language.git
+  cd craft-a-language
+  npm i --save-dev @types/node  # Install type definitions for Node.js
+  ```  
+- Use [VS Code](https://code.visualstudio.com/) (built with TypeScript) for IDE features like autocompletion, debugging, and integrated terminal.  
+
+
+### C: System-Level Performance for Runtimes  
+C powers critical runtime components where performance and low-level control matter:  
+
+- **Virtual Machines**: Reimplementing our TypeScript VM in C reveals performance tradeoffs (e.g., ABI overhead) and system-level details (e.g., manual memory management).  
+- **Built-in Functions**: Low-level operations (e.g., `println()`, string manipulation) use C’s standard library for efficiency.  
+- **Memory Management**: Garbage collection and object allocation logic often rely on C’s direct memory control.  
+
+
+#### Environment Setup:  
+- Use `clang` (Mac/Linux) or `gcc` (Linux/Windows) for compilation. For Windows, follow [GCC setup guides](https://www.mingw-w64.org/).  
+- In VS Code, install the [C/C++ Extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode.cpptools) for syntax highlighting, debugging, and IntelliSense.  
+- Example code resides in `vm/` (virtual machine) and `rt/` (runtime) directories.  
+
+
+### Assembly: The Compiler Backend  
+Our compiler generates x86 assembly, so we need a basic understanding of:  
+- **Registers & Instructions**: How CPUs execute operations (e.g., `mov`, `add`).  
+- **Control Flow**: Jumps, branches, and function call conventions.  
+
+You don’t need prior assembly experience—we’ll cover core concepts (e.g., x86 registers, instruction formats) in context.  
+
+
+## Part 2: Virtual Machine Implementation  
+
+We first build a VM in TypeScript (for prototyping), then *reimplement it in C* to explore performance and system-level tradeoffs.  
+
+
+### TypeScript VM: Foundations  
+The TypeScript VM uses a **stack-based interpreter** with bytecode. Key components:  
+- **Bytecode Format**: Stores function bytecode, local variables, and constant values.  
+- **Stack Frames**: Manage function calls, local variables, and operand stacks.  
+
+For example, a Fibonacci program runs faster on the stack-based VM than an AST interpreter—stack machines minimize tree traversal overhead.  
+
+
+### Reimplementing the VM in C  
+
+Porting the VM to C exposes low-level details like memory management and ABI interactions.  
+
+
+#### Step 1: Design Bytecode File Format  
+A bytecode file must store:  
+- Function bytecode instructions.  
+- Number of local variables (for stack frames).  
+- Operand stack size (max operands needed).  
+- Constant values (e.g., numbers, strings).  
+
+*Why not reuse Java’s bytecode?* For simplicity, we design a custom format. Advanced users can later target Java/V8 bytecode for interoperability.  
+
+
+#### Step 2: Serialization & Deserialization  
+Serialize in-memory data (e.g., functions, constants) into a linear bytecode file. Critical steps:  
+- **Track Data Sizes**: When writing a string, first write its length, then the bytes.  
+- **Handle References**: Ensure shared data (e.g., a type referenced by two functions) is written once.  
+
+In C, use `fread()`/`fwrite()` for I/O. For example, writing a function’s bytecode:  
+
+```c
+// Simplified: Write function metadata + bytecode to file
+void writeFunction(FILE* file, FunctionSymbol* func) {
+    fwrite(&func->numVars, sizeof(int), 1, file);        // Local variable count
+    fwrite(&func->opStackSize, sizeof(int), 1, file);    // Operand stack size
+    fwrite(func->byteCode, sizeof(unsigned char), func->numByteCodes, file); // Bytecode
+}
+```  
+
+
+#### Step 3: C’s “Object-Oriented” Structures  
+C lacks classes, but we simulate inheritance with structs. For example, `FunctionSymbol` extends `Symbol`:  
+
+```c
+typedef struct _Symbol {
+    char* name;     // Symbol name
+    Type* theType;  // Data type (e.g., number, string)
+    SymKind kind;   // Symbol category (function, variable, etc.)
+} Symbol;
+
+typedef struct _FunctionSymbol {
+    Symbol symbol;        // Inherits fields from Symbol
+    int numVars;          // Count of local variables
+    VarSymbol** vars;     // Details of local variables
+    int opStackSize;      // Maximum operand stack size
+    int numByteCodes;     // Number of bytecode instructions
+    unsigned char* byteCode; // Bytecode array
+} FunctionSymbol;
+```  
+
+Cast `FunctionSymbol*` to `Symbol*` to access base struct fields—common in systems programming (e.g., Linux kernel code).  
+
+
+#### Step 4: Stack Machine in C  
+Reimplement the stack-based interpreter:  
+
+1. **Instruction Set**: Enumerate opcodes (e.g., `OP_LOAD_CONST`, `OP_ADD`).  
+2. **Stack Frames**: Link frames with a linked list to manage function calls.  
+3. **Operand Stack**: Use an array with a `top` pointer for LIFO operations.  
+
+Example operand stack struct:  
+
+```c
+typedef struct _OperandStack {
+    NUMBER* data; // Array of operands (NUMBER is a custom numeric type)
+    int top;      // Index of top element (-1 = empty stack)
+} OperandStack;
+```  
+
+The interpreter loop processes bytecode:  
+
+```c
+void interpret(FunctionSymbol* func) {
+    StackFrame* frame = createStackFrame(func); // Initialize stack frame
+    int pc = 0; // Program counter (tracks current bytecode index)
+    
+    while (pc < func->numByteCodes) {
+        unsigned char opcode = func->byteCode[pc];
+        switch (opcode) {
+            case OP_LOAD_CONST: {
+                // Push a constant value to the operand stack
+                NUMBER val = getConstant(func, pc);
+                pushOperand(frame->oprandStack, val);
+                pc++; // Move to next instruction
+                break;
+            }
+            // ... handle other opcodes (e.g., OP_ADD, OP_CALL) ...
+        }
+        pc++;
+    }
+    destroyStackFrame(frame); // Clean up memory
+}
+```  
+
+
+#### Performance Surprise: C VM Slower Than TypeScript?  
+Initial C VM performance was *worse* than TypeScript’s stack machine. Why? Overhead from:  
+- Manual memory management (e.g., frequent `malloc`/`free`).  
+- Unoptimized I/O (e.g., slow file reads for bytecode).  
+- Naive stack frame handling (e.g., excessive pointer indirection).  
+
+We’ll debug this in future lessons—stay tuned!  
+
+
+## Part 3: Intermediate Representation (IR) Optimizations  
+
+IR is a compiler’s “language-agnostic” code representation. We optimize IR using techniques like **dead code elimination** and **loop-invariant code motion**.  
+
+
+### SSA & Variable Versions  
+In Static Single Assignment (SSA) form, each variable is assigned *once*. We track versions (e.g., `x0`, `x1`) using `VarProxy`:  
+
+```typescript
+class VarProxy {
+    varSym: VarSymbol; // Underlying variable symbol
+    index: number;     // Version index (0, 1, 2, ...)
+    constructor(varSym: VarSymbol, index: number) {
+        this.varSym = varSym;
+        this.index = index;
+    }
+}
+```  
+
+Control flow (e.g., `if`/`loop`) determines which version a variable uses.  
+
+
+### Global Dead Code Elimination  
+Dead code (unused variables/expressions) exists across branches. For example:  
+
+```typescript
+function deadCode2(b: number, c: number) {
+    let a = b + c;
+    let d, y;
+    if (b > 0) { 
+        b = a + b; 
+        d = a + b; 
+    } else { 
+        d = a + c; 
+        y = b + d; 
+    }
+    let x = a + b;
+    y = c + d;
+    return x;
+}
+```  
+
+IR reveals unused nodes (e.g., `y`, `d`). We delete nodes with empty `uses` lists—*same as local dead code elimination*, thanks to SSA’s explicit variable versions.  
+
+
+### Partial Redundancy Elimination (PRE)  
+PRE optimizes redundant expressions across branches. For example:  
+
+```typescript
+function PRE(x: number): number {
+    let y = 0;
+    if (x > 0) { 
+        y = x + 4; 
+    }
+    let z = x + 4;
+    return y + z;
+}
+```  
+
+The expression `x + 4` appears twice. IR shows `x + 4` as a shared node. We *schedule* this node into a common basic block, so it runs once:  
+
+```typescript
+function PRE(x: number): number {
+    let t = x + 4; // Lifted to a common block
+    let y = 0;
+    if (x > 0) { 
+        y = t; 
+    }
+    let z = t;
+    return y + z;
+}
+```  
+
+
+### Loop-Invariant Code Motion (LICM)  
+Move code *outside* loops if it doesn’t depend on loop variables. For example:  
+
+```typescript
+function LICM(a: number): number {
+    let b = 0;
+    for (let i = 0; i < a; i++) {
+        let c = a * a; // Loop-invariant! Value doesn’t change in the loop
+        b = i + c;
+    }
+    return b;
+}
+```  
+
+IR shows `a * a` is unchanged in the loop. We lift it outside:  
+
+```typescript
+function LICM(a: number): number {
+    let b = 0;
+    let c = a * a; // Moved outside the loop
+    for (let i = 0; i < a; i++) {
+        b = i + c;
+    }
+    return b;
+}
+```  
+
+
+## Final Thoughts  
+
+Building a programming language demands mastering toolchains, VM internals, and compiler optimizations. By prototyping in TypeScript, optimizing in C, and refining IR, you gain intuition for language design tradeoffs.  
+
+In future lessons, we’ll debug the C VM’s performance, explore advanced optimizations, and compile to native assembly. Stay curious—every layer of the stack reveals new insights!  
+
+
+### Key Takeaways  
+- **Tooling**: TypeScript accelerates prototyping; C delivers performance; assembly enables low-level control.  
+- **VMs**: Stack-based interpreters outperform AST interpreters; C reimplementation exposes system-level details.  
+- **IR Optimizations**: SSA enables precise data flow; techniques like PRE/LICM reduce redundant computations.  
+
+Start small (e.g., a toy VM), iterate, and debug—you’ll be writing compilers like a pro in no time!  
+
+
+### Visual Aids (Mermaid Diagrams)  
+
+#### Bytecode Serialization Flow  
+```mermaid
+flowchart LR
+    A[Design Bytecode Format] --> B[Identify Required Info<br>Function Bytecode, Locals, Stack Size, Constants]
+    B --> C[Serialize Data<br>Convert to Linear Format, Handle References]
+    C --> D[Validate I/O<br>Reconstruct BCModule from File]
+```  
+
+#### C “Inheritance” with Structs  
+```mermaid
+classDiagram
+    class Symbol {
+        +char* name
+        +Type* theType
+        +SymKind kind
+    }
+    class FunctionSymbol {
+        +Symbol symbol
+        +int numVars
+        +VarSymbol ** vars
+        +int opStackSize
+        +int numByteCodes
+        +unsigned char* byteCode
+    }
+    Symbol <|-- FunctionSymbol
+```  
+
+#### Stack Frame Structure  
+```mermaid
+classDiagram
+    class StackFrame {
+        +FunctionSymbol* functionSym
+        +int returnIndex
+        +NUMBER* localVars
+        +OperandStack* oprandStack
+        +StackFrame * prev
+    }
+    class OperandStack {
+        +NUMBER * data
+        +int top
+    }
+    StackFrame --> OperandStack
+```  
+
+#### PRE Optimization Flow  
+```mermaid
+flowchart LR
+    A[Original Code<br>Redundant Expressions] --> B[Generate IR<br>With Control Flow]
+    B --> C[Detect Redundant Subexpressions<br>Across Branches]
+    C --> D[Schedule Instructions<br>Lift Redundant Code to Common Block]
+    D --> E[Optimized IR<br>With Partial Redundancy Elimination]
+```

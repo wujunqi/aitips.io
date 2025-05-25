@@ -1,0 +1,451 @@
+---
+title: "Mastering Web Graphics: Canvas Optimization, Geo Visualization, and 3D GitHub Contributions"
+date: "2024-09-30"
+tags: ["Canvas", "WebGL", "Data Visualization", "Performance Optimization", "GeoJSON"]
+series: "Learn from Yue Ying and visualize"
+categories: "frontend"
+summary: "Explore practical Web graphics techniques: optimize Canvas performance with 6 strategies, build interactive geo-visualizations using GeoJSON/TopoJSON, and create dynamic 3D GitHub contribution charts with WebGL. Master rendering efficiency, map projection, and WebGL-based UIs."
+images:
+  [
+    "/static/images/banners/53.jpeg",
+  ]
+authors: ["default"]
+---
+
+## Introduction to Web Graphics & Visualization  
+Modern web applications—from ride-sharing platforms like Uber to open-source hubs like GitHub—leverage **interactive graphics and data visualization** to convey complex information. In this guide, we’ll tackle three critical areas of web graphics:  
+
+1. **Canvas Performance Optimization**: Resolve bottlenecks in 2D rendering.  
+2. **Geospatial Visualization**: Build a dynamic COVID-19 map using GeoJSON/TopoJSON.  
+3. **3D Visualization with WebGL**: Create a 3D GitHub contribution chart with SpriteJS.  
+
+
+## Part 1: Optimizing Canvas Performance  
+Canvas is a powerful 2D rendering API, but unoptimized code causes lag. Let’s break down 6 strategies to boost performance.  
+
+
+### 1. Minimize Drawing Commands  
+Excessive `lineTo()`, `arc()`, or `fill()` calls hurt performance. For example, drawing a 100-sided polygon (nearly a circle) with `lineTo()` is inefficient—replace it with `arc()` for circles.  
+
+```javascript
+// Before: Inefficient 100-sided polygon rendering
+function drawShape(context, points) {
+  context.beginPath();
+  context.moveTo(...points[0]);
+  for (let i = 1; i &lt; points.length; i++) {
+    context.lineTo(...points[i]); // Too many commands for a circle!
+  }
+  context.closePath();
+  context.stroke();
+  context.fill();
+}
+
+// After: Efficient circle rendering with arc()
+const TAU = 2 * Math.PI;
+ctx.beginPath();
+ctx.arc(x, y, radius, 0, TAU); // Single command for a circle
+ctx.stroke();
+ctx.fill();
+```  
+
+
+### 2. Cache with Offscreen Canvas  
+For static or rarely changing shapes, render once to an *offscreen Canvas* and reuse with `drawImage()`. This reduces repeated drawing commands.  
+
+```javascript
+// Create offscreen caches for shapes
+function createShapeCaches(shapeTypes) {
+  return shapeTypes.map(type =&gt; {
+    const offscreen = new OffscreenCanvas(20, 20);
+    const ctx = offscreen.getContext('2d');
+    // Draw shape to offscreen Canvas once
+    if (type > 0) {
+      const points = regularShape(10, 10, 10, type);
+      drawShape(ctx, points);
+    } else {
+      ctx.beginPath();
+      ctx.arc(10, 10, 10, 0, TAU);
+      ctx.stroke();
+      ctx.fill();
+    }
+    return offscreen;
+  });
+}
+
+// Reuse cached shapes during animation
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < COUNT; i++) {
+    const shape = shapeCaches[Math.floor(Math.random() * shapeCaches.length)];
+    ctx.drawImage(shape, x, y); // Single drawImage() instead of many commands
+  }
+  requestAnimationFrame(draw);
+}
+```  
+
+
+### 3. Layered Rendering  
+Separate static and dynamic content into distinct Canvas layers. For instance, a moving object (like a car in a map app) stays on a top layer, while static background elements (like roads) remain on a bottom layer.  
+
+```html
+<!-- Two overlapping Canvases -->
+<canvas id="bg" class="layer"></canvas>
+<canvas id="fg" class="layer"></canvas>
+```  
+
+```javascript
+// Draw static background once
+function drawBackground(ctx) {
+  ctx.fillStyle = '#ed7';
+  const triangle = new Path2D('M0,0L0,10L8.66,5z');
+  for (let i = 0; i < 2000; i++) {
+    ctx.save();
+    ctx.translate(Math.random() * ctx.canvas.width, Math.random() * ctx.canvas.height);
+    ctx.fill(triangle);
+    ctx.restore();
+  }
+}
+
+// Animate dynamic foreground (e.g., moving car)
+async function drawForeground(ctx) {
+  const car = await loadImage('car.png');
+  function animate(t) {
+    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    ctx.drawImage(car, x, y); // Only redraw dynamic content
+    requestAnimationFrame(animate);
+  }
+  animate(0);
+}
+```  
+
+
+### 4. Partial Redraw (Dirty Region Rendering)  
+Instead of clearing the entire Canvas, redraw only the area that changed. Use `clearRect()` with the bounding box of dynamic elements.  
+
+```javascript
+// Clear only the area of a moving element
+function redrawDynamicRegion(ctx, element) {
+  const { x, y, width, height } = element.boundingBox;
+  ctx.clearRect(x, y, width, height); // Redraw only this region
+  drawElement(ctx, element);
+}
+```  
+
+
+### 5. Optimize Filters  
+Canvas filters (e.g., `blur()`) are resource-intensive. Apply filters to an offscreen Canvas once, then render the result.  
+
+```javascript
+// Apply blur to an offscreen Canvas first
+const offscreen = new OffscreenCanvas(canvas.width, canvas.height);
+const offCtx = offscreen.getContext('2d');
+
+function drawWithBlur() {
+  // Draw all content to offscreen (no filter)
+  offCtx.clearRect(0, 0, canvas.width, canvas.height);
+  drawShapes(offCtx); // Render without blur
+
+  // Apply blur once to the offscreen result
+  ctx.filter = 'blur(5px)';
+  ctx.drawImage(offscreen, 0, 0); // Single filtered drawImage()
+  requestAnimationFrame(drawWithBlur);
+}
+```  
+
+
+### 6. Multithreading with Web Workers  
+Offload rendering to a Web Worker to avoid blocking the main thread (critical for interactions like clicks or scrolls).  
+
+```javascript
+// Main thread: Transfer Canvas control to Worker
+const canvas = document.querySelector('canvas');
+const worker = new Worker('render-worker.js');
+const offscreen = canvas.transferControlToOffscreen();
+worker.postMessage({ canvas: offscreen }, [offscreen]);
+
+// Worker thread: Render in parallel
+self.onmessage = (event) => {
+  const ctx = event.data.canvas.getContext('2d');
+  function draw() {
+    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    drawShapes(ctx); // Render without blocking main thread
+    requestAnimationFrame(draw);
+  }
+  draw();
+};
+```  
+
+
+### Canvas Optimization Summary  
+Use this mindmap to recall strategies:  
+
+```mermaid
+mindmap
+  root(Canvas Performance)
+    Reduce Commands
+    Offscreen Caching
+    Layered Rendering
+    Partial Redraw
+    Filter Offloading
+    Web Workers
+```  
+
+
+## Part 2: Geospatial Visualization with GeoJSON/TopoJSON  
+Let’s build a dynamic COVID-19 map using Canvas, GeoJSON/TopoJSON, and Mercator projection.  
+
+
+### Step 1: Prepare Geo Data  
+GeoJSON stores geographic features (e.g., country borders). TopoJSON is a compressed variant of GeoJSON.  
+
+```json
+// Sample GeoJSON (simplified)
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[lon1, lat1], [lon2, lat2], ...]]
+      },
+      "properties": { "name": "Country A" }
+    }
+  ]
+}
+```  
+
+
+### Step 2: Project Coordinates (Mercator Projection)  
+Convert latitude/longitude to Canvas pixels. Mercator is a common projection for web maps:  
+
+```javascript
+const canvasWidth = 1024;
+const canvasHeight = 512;
+
+function mercatorProjection([lon, lat]) {
+  const x = canvasWidth * (180 + lon) / 360;
+  const y = canvasHeight * (1 - (90 + lat) / 180); // Canvas y-axis is downward
+  return [x, y];
+}
+```  
+
+
+### Step 3: Integrate COVID Data  
+Map COVID case counts to each country’s GeoJSON feature.  
+
+```javascript
+async function loadAndMergeData() {
+  // Load TopoJSON (compressed) and convert to GeoJSON
+  const topoData = await fetch('world-topojson.json').then(res => res.json());
+  const geoData = topojson.feature(topoData, topoData.objects.countries);
+
+  // Load COVID data (date → case counts)
+  const covidData = await fetch('covid-data.json').then(res => res.json());
+
+  // Merge: Map COVID stats to country properties
+  geoData.features.forEach(country => {
+    const countryName = country.properties.name;
+    country.properties.covid = covidData[countryName];
+  });
+
+  return geoData;
+}
+```  
+
+
+### Step 4: Render the Map  
+Color countries by infection severity and animate over time.  
+
+```javascript
+function getColor(confirmed) {
+  if (!confirmed) return '#3ac'; // No cases
+  if (confirmed &lt; 10) return 'rgb(250, 247, 171)';
+  if (confirmed < 100) return 'rgb(255, 186, 66)';
+  // ... more color tiers
+  return 'rgb(151, 32, 19)'; // &gt;10,000 cases
+}
+
+function drawMap(ctx, geoData, date) {
+  ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+  geoData.features.forEach(feature => {
+    const { geometry, properties } = feature;
+    const cases = properties.covid[date]; // Get cases for date
+    ctx.fillStyle = getColor(cases.confirmed);
+
+    // Draw the country’s polygon
+    geometry.coordinates.forEach(polygon => {
+      const path = new Path2D();
+      polygon[0].forEach(([lon, lat], i) => {
+        const [x, y] = mercatorProjection([lon, lat]);
+        if (i === 0) path.moveTo(x, y);
+        else path.lineTo(x, y);
+      });
+      ctx.fill(path);
+    });
+  });
+}
+
+// Animate daily updates
+const startDate = new Date('2020-01-22');
+let dayOffset = 0;
+setInterval(() => {
+  const currentDate = new Date(startDate.getTime() + dayOffset * 86400000);
+  drawMap(ctx, geoData, currentDate.toISOString().split('T')[0]);
+  dayOffset++;
+}, 100);
+```  
+
+
+### Geo Visualization Workflow  
+This flowchart summarizes the process:  
+
+```mermaid
+flowchart LR
+    A[Load GeoJSON/TopoJSON] --> B[Project Coordinates&lt;br /&gt;Mercator]
+    B --> C[Merge COVID Data&lt;br /&gt;by Country]
+    C --> D[Render with Canvas&lt;br /&gt;Color by Severity]
+    D --> E[Animate Daily Updates]
+```  
+
+
+## Part 3: 3D GitHub Contributions with WebGL & SpriteJS  
+Let’s transform GitHub’s 2D contribution chart into a dynamic 3D bar graph using **SpriteJS** (a WebGL-powered library) and D3.js for data handling.  
+
+
+### Step 1: Fetch & Process GitHub Data  
+Use a third-party API to get contribution data (date, count, color).  
+
+```javascript
+async function getGitHubData() {
+  const raw = await fetch('github-contributions.json').then(res => res.json());
+  return raw.contributions.map(day => ({
+    ...day,
+    date: new Date(day.date), // Parse date
+  }));
+}
+```  
+
+
+### Step 2: Set Up SpriteJS Scene  
+SpriteJS uses a `Scene` (root container) and `Layer3d` (WebGL canvas).  
+
+```javascript
+const container = document.getElementById('stage');
+const scene = new Scene({ container, displayRatio: 2 }); // 2x resolution for Retina
+const layer = scene.layer3d('main', {
+  camera: { fov: 35 }, // Field of view
+});
+layer.camera.pos = [2, 6, 9]; // Camera position
+layer.camera.lookAt([0, 0, 0]); // Point camera at origin
+```  
+
+
+### Step 3: Render 3D Cubes with D3.js  
+Use D3’s data-driven approach to create a cube for each day’s contribution.  
+
+```javascript
+const data = await getGitHubData();
+const maxContrib = d3.max(data, d => d.count);
+
+// Create a WebGL program with Phong shading
+const program = layer.createProgram({
+  vertex: shaders.GEOMETRY.vertex,
+  fragment: shaders.GEOMETRY.fragment,
+});
+
+// Data-driven cube creation
+const selection = d3.select(layer);
+const cubes = selection.selectAll('cube')
+  .data(data)
+  .enter()
+  .append(() => new Cube(program)) // SpriteJS 3D cube
+  .attr('width', 0.14)
+  .attr('depth', 0.14)
+  .attr('height', 1)
+  .attr('scaleY', d => d.count / maxContrib) // Scale height by contributions
+  .attr('pos', (d, i) => {
+    // Position cubes in a grid (7 columns for 7 days/week)
+    const x = -3.8 + 0.143 * Math.floor(i / 7);
+    const z = -0.5 + 0.143 * (i % 7);
+    return [x, 0.5 * (d.count / maxContrib), z]; // Bottom-align
+  })
+  .attr('colors', d => d.color); // Use GitHub’s contribution color
+```  
+
+
+### Step 4: Enhance Visuals  
+Add lighting, a base plate, and animations.  
+
+#### Add Lighting  
+```javascript
+// Ambient light + directional light
+layer.ambientColor = [0.5, 0.5, 0.5, 1]; // Soft ambient light
+const dirLight = new Light({
+  direction: [-3, -3, -1],
+  color: [1, 1, 1, 1], // Bright white light
+});
+layer.addLight(dirLight);
+```  
+
+#### Add a Base Plate  
+```javascript
+// Custom fragment shader for a grid pattern
+const baseFragment = `
+precision highp float;
+varying vec2 vUv;
+void main() {
+  float x = fract(vUv.x * 53.0);
+  float y = fract(vUv.y * 7.0);
+  x = smoothstep(0.0, 0.1, x) - smoothstep(0.9, 1.0, x);
+  y = smoothstep(0.0, 0.1, y) - smoothstep(0.9, 1.0, y);
+  gl_FragColor = vec4(0, 0, 0, 0.1) * (x + y); // Semi-transparent grid
+}
+`;
+
+const baseProgram = layer.createProgram({
+  vertex: shaders.TEXTURE.vertex,
+  fragment: baseFragment,
+});
+
+const base = new Cube(baseProgram, {
+  width: 7.6,
+  height: 0.1,
+  depth: 1,
+  y: -0.049, // Avoid z-fighting with cubes
+  colors: 'rgba(0, 0, 0, 0.1)',
+});
+layer.append(base);
+```  
+
+#### Animate Cube Growth  
+```javascript
+// Initialize cubes with tiny height, then animate to full size
+cubes.attr('scaleY', 0.001)
+  .attr('y', 0)
+  .transition()
+  .duration(2000)
+  .attr('scaleY', d => d.count / maxContrib)
+  .attr('y', d => 0.5 * (d.count / maxContrib));
+```  
+
+
+### Solve Z-Fighting  
+When two surfaces share the same z-coordinate, rendering glitches occur (*z-fighting*). Fix by slightly offsetting one surface:  
+
+```javascript
+// Base plate y-coordinate is -0.049 (not -0.05) to avoid matching cube z-values
+const base = new Cube(baseProgram, {
+  y: -0.049, // Slightly lower than cube bases
+  // ...
+});
+```  
+
+
+### 3D Visualization Workflow  
+```mermaid
+flowchart TB
+    A[Fetch GitHub Data] --> B[Process Time Range&lt;br /&gt;Last Year’s Contributions]
+    B --> C[Render 3D Cubes&lt;br /&gt;SpriteJS + WebGL]
+    C --> D[Add Lighting/Base&lt;br /&gt;Enhance Realism]
+    D --> E[An

@@ -1,0 +1,321 @@
+---
+title: "From Scripting Language Implementation to LLVM Backend: Mastering Compiler Frontend & Code Generation"
+date: "2025-05-25"
+tags: ["compiler", "LLVM", "scripting-language", "code-generation"]
+series: "Compiler Engineering Demystified"
+categories: "computer-foundation"
+summary: "Learn to build a scripting language with variables, statements, and REPL, then explore LLVM for backend optimization and code generation—covering instruction selection, register allocation, and compiler toolchains."
+images:
+  [
+    '/static/images/banners/31.jpeg',
+  ]
+authors: ['default']
+---
+
+# From Scripting Language Implementation to LLVM Backend: Mastering Compiler Frontend & Code Generation  
+
+Compilers are the magic behind turning human-readable code into machine-executable instructions. In this guide, we’ll walk through building a **scripting language frontend** (with variables, statements, and an interactive REPL) and then dive into **compiler backend techniques** using LLVM—exploring instruction selection, register allocation, and modern toolchain workflows.  
+
+
+## Part 1: Building a Basic Scripting Language Frontend  
+
+Let’s start by creating a simple scripting language that supports:  
+- Variable declarations (`int age;`, `int age = 45;`)  
+- Assignment statements (`age = 47;`)  
+- Expression statements (`age + 10 * 2;`)  
+- An interactive REPL (Read-Eval-Print Loop)  
+
+
+### Step 1: Define Grammar with EBNF  
+A scripting language needs *statements*. We use **Extended Backus-Naur Form (EBNF)** to formalize syntax rules:  
+
+```ebnf
+program : statement+;  
+
+statement
+: intDeclaration
+| expressionStatement
+| assignmentStatement
+;  
+
+intDeclaration : 'int' Id ( '=' additiveExpression )? ';';  
+expressionStatement : additiveExpression ';';  
+assignmentStatement : Identifier '=' additiveExpression ';';  
+
+primaryExpression : Identifier | IntLiteral | '(' additiveExpression ')';  
+```  
+
+Key additions:  
+- `intDeclaration` for declaring integers (with optional initialization).  
+- `assignmentStatement` for updating variables.  
+- `expressionStatement` for executing expressions (e.g., `2 + 3;`).  
+
+
+### Step 2: Add Variable Support  
+To store variables, we use a `HashMap` (similar to symbol tables in production compilers):  
+
+```java
+private HashMap&lt;String, Integer&gt; variables = new HashMap<>();
+```  
+
+When resolving variables (e.g., in `age + 10`), we check this map:  
+
+```java
+if (variables.containsKey(varName)) {
+    Integer value = variables.get(varName);
+    if (value != null) {
+        result = value;
+    } else {
+        throw new Exception("Variable " + varName + " is declared but uninitialized");
+    }
+} else {
+    throw new Exception("Undefined variable: " + varName);
+}
+```  
+
+
+### Step 3: Parse Assignment Statements  
+Assignment statements (e.g., `age = age + 10;`) require parsing identifiers, `=`, and expressions. Here’s a simplified parser method:  
+
+```java
+private SimpleASTNode assignmentStatement(TokenReader tokens) throws Exception {
+    SimpleASTNode node = null;
+    Token token = tokens.peek();
+
+    if (token != null && token.getType() == TokenType.Identifier) {
+        token = tokens.read(); // Consume identifier
+        node = new SimpleASTNode(ASTNodeType.AssignmentStmt, token.getText());
+
+        token = tokens.peek();
+        if (token != null && token.getType() == TokenType.Assignment) {
+            tokens.read(); // Consume '='
+            SimpleASTNode exprNode = additive(tokens); // Parse right-hand side expression
+
+            if (exprNode == null) {
+                throw new Exception("Invalid assignment: expected expression after '='");
+            }
+            node.addChild(exprNode);
+
+            token = tokens.peek();
+            if (token != null && token.getType() == TokenType.SemiColon) {
+                tokens.read(); // Consume ';'
+            } else {
+                throw new Exception("Missing ';' at end of assignment statement");
+            }
+        } else {
+            tokens.unread(); // Backtrack: not an assignment statement
+            node = null;
+        }
+    }
+    return node;
+}
+```  
+
+
+### Step 4: Understand Backtracking in Recursive Descent Parsing  
+Recursive descent parsers *backtrack* when a rule match fails. For example, parsing `age = 45;`:  
+1. Check `intDeclaration`: Fails (not prefixed with `int`).  
+2. Check `expressionStatement`: Matches `additiveExpression` (since `age` is a `primaryExpression`), but fails at `;` (next token is `=`).  
+3. **Backtrack** (reset token position) and check `assignmentStatement`: Succeeds.  
+
+Backtracking ensures we try all rules, but it introduces inefficiency. Production compilers often use *prediction* (lookahead) to avoid unnecessary backtracking.  
+
+
+### Step 5: Build a REPL  
+A REPL lets users test code interactively (like Python/Node.js shells). Here’s a simplified Java implementation:  
+
+```java
+BufferedReader reader = new BufferedReader(new InputStreamReader(System.in));
+String input = "";
+
+while (true) {
+    System.out.print("> ");
+    String line = reader.readLine().trim();
+    if (line.equals("exit();")) break;
+
+    input += line + "\n";
+    if (line.endsWith(";")) {
+        ASTNode ast = parser.parse(input);
+        script.evaluate(ast); // Execute and print result
+        input = "";
+    }
+}
+```  
+
+
+## Part 2: Introduction to Compiler Backend Tools (LLVM & GCC)  
+
+Once your frontend parses code into an AST, the **backend** optimizes and generates machine code. Tools like **LLVM** and **GCC** simplify this process.  
+
+
+### Why Use Backend Frameworks?  
+Writing backend code (optimization, assembly generation) from scratch is tedious. Frameworks like LLVM:  
+- Support multiple languages (C, C++, Rust, Swift) and architectures (x86, ARM, GPU).  
+- Provide robust optimization passes (dead code elimination, loop unrolling, etc.).  
+- Enable both **AOT (ahead-of-time)** and **JIT (just-in-time)** compilation.  
+
+
+### LLVM vs. GCC  
+- **LLVM**: Modular design, modern IR (Intermediate Representation), permissive licensing (BSD-style), and strong industry adoption (Apple, Rust, TensorFlow).  
+- **GCC**: Mature, supports legacy languages/architectures, but uses GPL licensing (requires open-sourcing derivatives).  
+
+
+### LLVM’s Superpowers  
+LLVM’s design focuses on *lifelong optimization*—optimizing code at compile time, link time, or even runtime. Key components:  
+- **Clang**: C/C++/Objective-C frontend.  
+- **LLVM IR**: A typed, SSA-form IR for analysis/optimization.  
+- **LLVM Core**: Libraries for code optimization and generation.  
+- **LLDB**: Debugger.  
+
+
+## Part 3: Hands-On with LLVM  
+
+Let’s use LLVM’s command-line tools to compile C code into optimized machine code.  
+
+
+### Step 1: Install LLVM  
+On macOS (Homebrew):  
+```bash
+brew install llvm
+export PATH="/usr/local/opt/llvm/bin:$PATH"
+```  
+
+
+### Step 2: Generate LLVM IR from C Code  
+Create `fun1.c`:  
+```c
+int fun1(int a, int b) {
+    int c = 10;
+    return a + b + c;
+}
+```  
+
+Generate **textual IR** (`fun1.ll`):  
+```bash
+clang -emit-llvm -S fun1.c -o fun1.ll
+```  
+
+IR output (simplified):  
+```llvm
+define i32 @fun1(i32 %a, i32 %b) {
+  %c = alloca i32, align 4
+  store i32 10, i32* %c, align 4
+  %1 = load i32, i32* %c, align 4
+  %2 = add nsw i32 %a, %b
+  %3 = add nsw i32 %2, %1
+  ret i32 %3
+}
+```  
+
+
+### Step 3: Optimize IR  
+Add `-O2` for optimization:  
+```bash
+clang -emit-llvm -S -O2 fun1.c -o fun1.ll
+```  
+
+Optimized IR (eliminates redundant loads/stores):  
+```llvm
+define i32 @fun1(i32 %a, i32 %b) {
+  %1 = add nsw i32 %a, %b
+  %2 = add nsw i32 %1, 10
+  ret i32 %2
+}
+```  
+
+
+### Step 4: Generate Bytecode & Assembly  
+LLVM IR has two formats:  
+- Textual (`.ll`): Human-readable.  
+- Bytecode (`.bc`): Binary, efficient for JIT/AOT.  
+
+Generate bytecode:  
+```bash
+llvm-as fun1.ll -o fun1.bc
+```  
+
+Generate assembly (`.s`):  
+```bash
+llc fun1.bc -o fun1.s
+```  
+
+Assembly output (x86-64):  
+```asm
+fun1:
+  addl  %edi, %esi
+  addl  $10, %esi
+  movl  %esi, %eax
+  retq
+```  
+
+
+## Part 4: Code Generation Fundamentals  
+
+Compiling IR to machine code requires solving three key problems:  
+
+
+### 1. Instruction Selection  
+Same logic can be implemented with different instructions. For example, `a = a + 1` can be:  
+```asm
+mov a, %r0  
+add $1, %r0  
+mov %r0, a  
+```  
+*or*  
+```asm
+inc a
+```  
+
+**Tree Pattern Matching** (or “tiling”) is a common technique:  
+- Represent IR as a tree.  
+- Match subtrees to “tiles” (predefined instruction patterns).  
+
+```mermaid
+flowchart TB
+    A[Mem[a]] --> B[Add]
+    B --> C[Reg[b]]
+    B --> D[Int 1]
+    style A fill:#f96,stroke:#333
+    style B fill:#9f6,stroke:#333
+    style C fill:#69f,stroke:#333
+    style D fill:#f9f,stroke:#333
+```  
+
+Tiles map to instructions (e.g., `add r0, 1`).  
+
+
+### 2. Register Allocation  
+CPUs have limited registers. We need to:  
+- Reuse registers for non-overlapping variables.  
+- Spill to memory if registers run out (*register spilling*).  
+
+#### Interference Graph & Graph Coloring  
+- Nodes = variables; Edges = overlapping lifetime.  
+- Color nodes so connected nodes have different colors (each color = a register).  
+
+```mermaid
+graph LR
+    A((a)) --- B((b))
+    B --- C((c))
+    C --- D((d))
+    D --- A
+```  
+
+If we have 3 registers, `a`, `b`, `c`, `d` might need spilling (e.g., move `d` to stack).  
+
+
+### 3. Instruction Scheduling  
+Reorder instructions to maximize CPU pipeline utilization (e.g., avoid stalls by interleaving independent operations).  
+
+
+## Final Thoughts  
+
+Building a compiler involves:  
+1. **Frontend**: Parsing code into an AST (recursive descent, backtracking).  
+2. **Backend**: Optimizing IR and generating machine code (LLVM/GCC for efficiency).  
+3. **Code Generation**: Solving instruction selection, register allocation, and scheduling.  
+
+Start small (like our REPL script) and expand with LLVM—you’ll gain intuition for how production compilers work. Dive into LLVM’s documentation, experiment with IR optimizations, and never stop testing edge cases!  
+
+
+Ready to build more? Try adding control flow (`if`, `while`) to your scripting language, then compile it with LLVM. The compiler world is vast—keep exploring!

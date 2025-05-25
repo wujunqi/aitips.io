@@ -1,0 +1,237 @@
+---
+title: "Scaling Modern Systems: Authentication, Tracing, and Storage Best Practices"
+date: "2025-05-25"
+tags: ["JWT", "Distributed Tracing", "Object Storage", "ELK", "System Design"]
+series: "Practical Course on High Concurrent Systems"
+categories: "backend"
+summary: "Learn how to optimize system components: replace Session with JWT for authentication, implement distributed tracing with ELK, and leverage object storage for scalable file management."
+images:
+  [
+    "/static/images/banners/194.jpeg",
+  ]
+authors: ["default"]
+---
+
+In modern distributed systems, three critical components often determine scalability and maintainability: **user authentication**, **distributed tracing**, and **storage architecture**. This guide explores how to optimize each using industry-proven techniques like JWT, ELK Stack, and object storage.  
+
+
+### Part 1: Modern Authentication with JWT  
+Traditional authentication uses **Session IDs** to store user data on the server. While secure, this design struggles at scale: every request hits a central session cache, creating a single point of failure and bottleneck.  
+
+
+#### The Problem with Session-Based Auth  
+Here’s how Session-based auth works:  
+```mermaid
+flowchart LR
+    A[User Login] --> B[Server Creates Session&lt;br /&gt;Stores User Data in Session Cache]
+    B --> C[Server Sends Session ID to Client&lt;br /&gt;via Cookie]
+    C --> D[Client Includes Session ID in Every Request]
+    D --> E[Server Validates Session ID&lt;br /&gt;Retrieves User Data from Cache]
+```  
+
+At scale, this coupling between services and the session cache causes:  
+- **Performance issues**: Cache latency limits overall system QPS.  
+- **Reliability risks**: A cache outage breaks authentication for all services.  
+
+
+#### Solving with JWT (JSON Web Tokens)  
+JWT eliminates server-side session storage by embedding user data in a **signed token**. Clients send this token with every request, and servers verify its signature to authenticate users.  
+
+##### How JWT Works  
+A JWT has three parts:  
+- `Header`: Defines the signing algorithm (e.g., `HS256`).  
+- `Payload`: Contains user data (e.g., user ID, nickname) and metadata (e.g., expiration).  
+- `Signature`: Verifies the token hasn’t been tampered with.  
+
+```mermaid
+flowchart LR
+    A[User Login] --> B[Server Generates JWT&lt;br /&gt;Encrypts User Data + Claims]
+    B --> C[Server Sends JWT to Client]
+    C --> D[Client Includes JWT in Every Request&lt;br /&gt;(Header/Cookie)]
+    D --> E[Server Verifies JWT Signature&lt;br /&gt;Decodes Payload to Get User Data]
+```  
+
+
+##### Implementing JWT in Go  
+Generate a token with user data and expiration:  
+```go
+import (
+    "github.com/dgrijalva/jwt-go"
+    "time"
+)
+
+// Secret key for signing (use asymmetric encryption like RSA in production)
+var secret = []byte("jwt-secret-string-137-rick") 
+
+type TokenPayload struct {
+    UserId   uint64 `json:"userId"`   // User's unique ID
+    NickName string `json:"nickname"` // User's display name
+    jwt.StandardClaims // Built-in claims (expiration, issuer, etc.)
+}
+
+// GenToken creates a JWT with user data and 2-hour expiration
+func GenToken(userId uint64, nickname string) (string, error) {
+    payload := TokenPayload{
+        UserId: userId,
+        NickName: nickname,
+        StandardClaims: jwt.StandardClaims{
+            ExpiresAt: time.Now().Add(2 * time.Hour).Unix(),
+            Issuer:    "techblog",
+        },
+    }
+    token := jwt.NewWithClaims(jwt.SigningMethodHS256, payload)
+    return token.SignedString(secret)
+}
+```  
+
+Verify a token’s signature and expiration:  
+```go
+func DecodeToken(tokenStr string) (*TokenPayload, error) {
+    token, err := jwt.ParseWithClaims(tokenStr, &TokenPayload{}, func(t *jwt.Token) (interface{}, error) {
+        return secret, nil
+    })
+    if err != nil {
+        return nil, err
+    }
+    if payload, ok := token.Claims.(*TokenPayload); ok && token.Valid {
+        return payload, nil
+    }
+    return nil, errors.New("invalid token")
+}
+```  
+
+
+##### Securing JWT  
+- Use **HTTPS** to prevent token interception.  
+- Set short expiration times (e.g., 15 minutes) and use a `refresh_token` for long-lived sessions.  
+- Store tokens in `HttpOnly` cookies to avoid XSS attacks.  
+
+
+### Part 2: Distributed Tracing with ELK Stack  
+In complex microservices, debugging requires tracking requests across services. **Distributed tracing** links logs, metrics, and requests to identify bottlenecks and failures.  
+
+
+#### The Evolution of Monitoring  
+Traditionally, monitoring used three siloed tools:  
+- **Metrics**: Aggregate stats (e.g., Prometheus).  
+- **Tracing**: Request flow analysis (e.g., Jaeger).  
+- **Logging**: Raw event data (e.g., ELK).  
+
+Modern standards like **OpenTelemetry** unify these into a single system, enabling end-to-end observability.  
+
+
+#### Building Tracing with ELK  
+The ELK Stack (Elasticsearch, Logstash, Kibana) is ideal for tracing:  
+- **Filebeat**: Collects logs from services.  
+- **Kafka/Logstash**: Transports logs.  
+- **Elasticsearch**: Stores and indexes logs.  
+- **Kibana**: Visualizes tracing data.  
+
+
+##### TraceID: The Universal Request Identifier  
+A `TraceID` is a unique ID attached to every request. All logs (service calls, database queries, errors) related to the request include this ID.  
+
+```mermaid
+flowchart LR
+    A[Client Request] --> B[Generate TraceID]
+    B --> C[Include TraceID in Request&lt;br /&gt;(HTTP Header/RPC Meta)]
+    C --> D[Service A Logs with TraceID + RPCID]
+    D --> E[Service A Calls Service B&lt;br /&gt;Forwards TraceID + Updates RPCID]
+    E --> F[Service B Logs with TraceID + RPCID]
+    F --> G[ELK Aggregates Logs by TraceID]
+```  
+
+
+##### Structuring Logs for Tracing  
+Logs must include `TraceID` and `RPCID` (a hierarchical ID for nested service calls). Use JSON formatting for easy indexing:  
+
+```json
+{
+    "name": "http.post",
+    "trace_id": "123jiojfdsao",
+    "rpc_id": "0.3",
+    "version": "php-4",
+    "timestamp": 1506480162,
+    "action": "http://api.example.com/v3/game/report",
+    "param": "{\"user_id\": 9527}",
+    "response": "{\"status\": \"ok\"}",
+    "duration": 0.214
+}
+```  
+
+
+##### Instrumenting Code  
+Use **AOP (Aspect-Oriented Programming)** or lightweight SDKs to auto-inject `TraceID` and `RPCID` into logs. For example, a Go middleware might look like:  
+
+```go
+func TracingMiddleware(next http.Handler) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        traceID := r.Header.Get("X-Trace-ID")
+        if traceID == "" {
+            traceID = uuid.New().String()
+        }
+        ctx := context.WithValue(r.Context(), "trace_id", traceID)
+        r = r.WithContext(ctx)
+        w.Header().Set("X-Trace-ID", traceID)
+        next.ServeHTTP(w, r)
+    })
+}
+```  
+
+
+### Part 3: Scalable Storage with Object Storage  
+Managing millions of files with traditional disks or NFS is error-prone. **Object storage** simplifies this by treating files as “objects” with unique keys, abstracting hardware details.  
+
+
+#### Why Object Storage?  
+Traditional storage (e.g., FastDFS) requires complex index management. Object storage:  
+- Uses **key-based access** (no directory structure).  
+- Automatically handles scaling, redundancy, and backups.  
+- Optimizes for small files (e.g., merging 100 files into a single block).  
+
+
+##### Optimizing Small File Storage  
+Small files (e.g., profile pics) are merged into larger blocks to reduce overhead:  
+
+```mermaid
+flowchart LR
+    A[100 Small Files] --> B[Compress into 10MB Block]
+    B --> C[Store Block in Object Storage]
+    C --> D[Retrieve Block → Extract Files on Access]
+```  
+
+
+##### Serving Large Content  
+For large text (e.g., news articles), object storage integrates with CDNs:  
+1. Client requests content.  
+2. CDN checks its cache; if missing, it fetches from object storage.  
+3. Object storage returns the content (or generates it on demand).  
+
+
+##### Cloud-Native File Transfer  
+Object storage enables fast user-to-user file sharing:  
+1. User A uploads a file to object storage with a temporary token.  
+2. User B downloads via the token (expires after use).  
+
+Major cloud providers (AWS S3, Google Cloud Storage) and open-source tools (MinIO, Ceph) offer object storage with built-in CDN, versioning, and access control.  
+
+
+### Comparing Storage Architectures  
+
+| Storage Type       | Key Features                                                                 | Challenges                                                                 | Use Cases                          |
+|--------------------|-----------------------------------------------------------------------------|---------------------------------------------------------------------------|-------------------------------------|
+| Traditional (NFS)  | Simple file tree, direct disk access                                        | Single point of failure, manual backups                                   | Small-scale static files           |
+| Distributed File   | Auto-scaling, redundancy (e.g., FastDFS)                                   | Complex index management, opaque file paths                              | Medium-scale media storage         |
+| Object Storage     | Key-based access, CDN integration, small file optimization                  | Requires rethinking file organization                                     | Large-scale media, user data, backups |  
+
+
+### Final Thoughts  
+Optimizing authentication, tracing, and storage is critical for scaling systems:  
+- **JWT** reduces auth latency and decouples services.  
+- **ELK + OpenTelemetry** provides end-to-end tracing for microservices.  
+- **Object storage** simplifies file management at scale.  
+
+By adopting these patterns, teams can build resilient, scalable systems that handle traffic spikes while remaining easy to debug and maintain.  
+
+
+（Note: Code examples and diagrams simplify core logic. Production implementations require security audits, performance testing, and disaster recovery planning.）

@@ -1,0 +1,480 @@
+---
+title: "Building Multimodal AI Interactions: TTS, Function Call, and Completion API Demos"
+date: "2024-09-15"
+tags: ["AI", "OpenAI", "Text-to-Speech", "Function Call", "LLM"]
+series: "AI Engineering Practices"
+categories: "ai"
+summary: "Explore three key AI techniques: cloud/open-source TTS for voice synthesis, Function Call for integrating external tools, and Completion API for content generation. Learn practical implementations with Azure, PaddleSpeech, and OpenAI APIs."
+images:
+  [
+    '/static/images/banners/33.jpeg',
+  ]
+authors: ['default']
+---
+
+AI interactions are evolving beyond text—now encompassing voice, external tool integration, and context-aware generation. In this guide, we’ll explore three practical techniques to build advanced AI applications:  
+
+1. **Text-to-Speech (TTS)** with cloud services (Azure) and open-source models (PaddleSpeech)  
+2. **Function Call** to augment LLMs with external tools for math and real-time data  
+3. **Completion API** for dynamic content generation and conversational agents  
+
+
+## 1. Text-to-Speech: From Cloud APIs to Open Source  
+
+Voice-enabled AI adds a human touch to applications—think podcast summaries, virtual assistants, or video narration. We’ll cover *cloud-based TTS* for speed/ease and *open-source TTS* for data privacy.  
+
+
+### 1.1 Azure Speech Service: Scalable TTS with SSML  
+
+Microsoft Azure’s Speech Service is ideal for production TTS, thanks to its **integration with OpenAI** (for unified cloud workflows) and **generous free tier** (500k characters/month).  
+
+#### Step 1: Set Up Azure Resources  
+First, create a Cognitive Services resource in Azure:  
+
+```mermaid
+flowchart LR
+    A[Sign Up for Azure Account] --> B[Create Cognitive Services Resource]
+    B --> C[Navigate to 'Keys and Endpoint']
+    C --> D[Copy API Key & Region (e.g., eastus)]
+```  
+
+Configure environment variables (never hardcode keys!):  
+```bash
+export AZURE_SPEECH_KEY=your_api_key
+export AZURE_SPEECH_REGION=eastus
+```  
+
+Install the Python SDK:  
+```bash
+pip install azure-cognitiveservices-speech
+```  
+
+
+#### Step 2: Basic TTS with Neural Voices  
+Azure offers *neural voices* for natural-sounding speech. Let’s generate Mandarin audio:  
+
+```python
+import os
+import azure.cognitiveservices.speech as speechsdk
+
+speech_config = speechsdk.SpeechConfig(
+    subscription=os.environ["AZURE_SPEECH_KEY"], 
+    region=os.environ["AZURE_SPEECH_REGION"]
+)
+audio_config = speechsdk.audio.AudioOutputConfig(use_default_speaker=True)
+
+# Choose a neural voice (e.g., zh-CN-XiaohanNeural for female, zh-CN-YunfengNeural for male)
+speech_config.speech_synthesis_voice_name = "zh-CN-XiaohanNeural"
+
+synthesizer = speechsdk.SpeechSynthesizer(
+    speech_config=speech_config, 
+    audio_config=audio_config
+)
+
+text = "Today’s weather is great, and ChatGPT is really useful!"
+synthesizer.speak_text_async(text).get()  # Plays audio through default speaker
+```  
+
+
+#### Step 3: Customize Tone/Role with SSML  
+For dramatic dialogues (e.g., a mother-son conversation), use **SSML** (Speech Synthesis Markup Language, a W3C standard):  
+
+```python
+ssml = """&lt;speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis"
+       xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="zh-CN"&gt;
+    &lt;voice name="zh-CN-YunyeNeural"&gt;
+        儿子看见母亲走了过来，说到：
+        <mstts:express-as role="Boy" style="cheerful">
+            “妈妈，我想要买个新玩具”
+        </mstts:express-as>
+    </voice>
+    <voice name="zh-CN-XiaomoNeural">
+        母亲放下包，说：
+        <mstts:express-as role="SeniorFemale" style="angry">
+            “我看你长得像个玩具。”
+        </mstts:express-as>
+    </voice>
+</speak>"""
+
+synthesizer.speak_ssml_async(ssml).get()
+```  
+
+SSML works across clouds (Azure, Google Cloud) and supports tone (`style`), role, pitch, and rate.  
+
+
+#### Step 4: Save Audio to File  
+To export audio as WAV/MP3:  
+
+```python
+# Save as WAV
+audio_config = speechsdk.audio.AudioOutputConfig(filename="./tts.wav")
+synthesizer = speechsdk.SpeechSynthesizer(speech_config, audio_config)
+synthesizer.speak_text_async("Saved to file!").get()
+
+# Save as MP3 (custom output format)
+speech_config.set_speech_synthesis_output_format(
+    speechsdk.SpeechSynthesisOutputFormat.Audio48Khz192KBitRateMonoMp3
+)
+synthesizer = speechsdk.SpeechSynthesizer(speech_config, audio_config=None)
+result = synthesizer.speak_text_async("Saved as MP3!").get()
+stream = speechsdk.AudioDataStream(result)
+stream.save_to_wav_file("./tts.mp3")
+```  
+
+
+### 1.2 Open Source TTS with PaddleSpeech  
+
+For on-premise or data-sensitive use cases, **PaddleSpeech** (Baidu’s open-source TTS toolkit) is a robust alternative.  
+
+
+#### Install & Basic TTS  
+Install dependencies (requires Python 3.7+):  
+```bash
+pip install paddlepaddle paddlespeech
+```  
+
+Generate Mandarin audio:  
+
+```python
+from paddlespeech.cli.tts.infer import TTSExecutor
+
+tts = TTSExecutor()
+text = "Today’s weather is great, and PaddleSpeech works too!"
+output = "./paddlespeech.wav"
+tts(text=text, output=output)
+```  
+
+
+#### Play Audio with PyAudio  
+To play the WAV file:  
+
+```python
+import wave
+import pyaudio
+
+def play_wav(wav_file):
+    wf = wave.open(wav_file, 'rb')
+    p = pyaudio.PyAudio()
+    stream = p.open(
+        format=p.get_format_from_width(wf.getsampwidth()),
+        channels=wf.getnchannels(),
+        rate=wf.getframerate(),
+        output=True
+    )
+    data = wf.readframes(1024)
+    while data:
+        stream.write(data)
+        data = wf.readframes(1024)
+    stream.stop_stream()
+    stream.close()
+    p.terminate()
+
+play_wav(output)
+```  
+
+
+#### Mixed-Language TTS (Chinese + English)  
+PaddleSpeech supports mixed-language synthesis with custom models:  
+
+```python
+tts(text="Good morning! 百度PaddleSpeech支持中英文混合合成。", 
+    output="./mix.wav", 
+    am="fastspeech2_mix",  # Acoustic model for mixed languages
+    voc="hifigan_csmsc",   # Vocoder for high-fidelity audio
+    lang="mix",            # Language setting
+    spk_id=174             # Speaker ID (different voices)
+)
+play_wav("./mix.wav")
+```  
+
+
+## 2. Function Call: Extending LLMs with External Tools  
+
+LLMs like GPT-3.5/4 struggle with math and real-time data. **Function Call** lets you connect LLMs to custom tools (e.g., calculators, APIs) for accurate results.  
+
+
+### 2.1 Solve Math with Custom Functions  
+
+Define basic arithmetic tools and let GPT choose the right one:  
+
+```python
+import json
+from openai import OpenAI
+
+client = OpenAI()
+
+# Define math functions
+def add(x, y):
+    return json.dumps({"result": x + y})
+
+def subtract(x, y):
+    return json.dumps({"result": x - y})
+
+def multiply(x, y):
+    return json.dumps({"result": x * y})
+
+def divide(x, y):
+    if y == 0:
+        return "Error! Division by zero."
+    return json.dumps({"result": x / y})
+
+# Tool definitions (JSON Schema for GPT)
+def get_tool(name, desc):
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": desc,
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "x": {"type": "number", "description": "First number"},
+                    "y": {"type": "number", "description": "Second number"}
+                },
+                "required": ["x", "y"]
+            }
+        }
+    }
+
+tools = [
+    get_tool("add", "Add two numbers"),
+    get_tool("subtract", "Subtract y from x"),
+    get_tool("multiply", "Multiply two numbers"),
+    get_tool("divide", "Divide x by y")
+]
+
+available_functions = {
+    "add": add,
+    "subtract": subtract,
+    "multiply": multiply,
+    "divide": divide
+}
+```  
+
+
+#### Let GPT Choose & Execute Tools  
+
+Ask GPT to solve `1024 + 10086`:  
+
+```python
+messages = [{"role": "user", "content": "What is 1024 + 10086?"}]
+response = client.chat.completions.create(
+    model="gpt-3.5-turbo-0125",
+    messages=messages,
+    tools=tools,
+    tool_choice="auto"
+)
+
+# Extract tool call
+tool_call = response.choices[0].message.tool_calls[0]
+function_name = tool_call.function.name
+args = json.loads(tool_call.function.arguments)
+
+# Execute function
+result = available_functions[function_name](x=args["x"], y=args["y"])
+
+# Send result back to GPT for natural language response
+messages.append(response.choices[0].message)
+messages.append({
+    "tool_call_id": tool_call.id,
+    "role": "tool",
+    "name": function_name,
+    "content": result
+})
+
+final_response = client.chat.completions.create(
+    model="gpt-3.5-turbo-0125",
+    messages=messages
+)
+
+print(final_response.choices[0].message.content)  # Output: "1024 + 10086 = 11110"
+```  
+
+
+#### Critical: Accurate Tool Descriptions  
+If you misdescribe a tool (e.g., swap `x` and `y` in `subtract`’s description), GPT will use incorrect arguments:  
+
+```python
+# Broken tool description: "subtract x from y" (instead of "subtract y from x")
+tools = [get_tool("subtract", "Subtract x from y")]
+messages = [{"role": "user", "content": "What is 10086 - 1024?"}]
+# GPT will call subtract(x=1024, y=10086) → result = 1024 - 10086 = -9062 (wrong!)
+```  
+
+
+### 2.2 Integrate Real-Time Data with SerpAPI  
+
+For product pricing (or any external data), use **SerpAPI** (a search API) as a tool.  
+
+
+#### Step 1: Set Up SerpAPI  
+Install and configure:  
+```bash
+pip install serpapi
+export SERPAPI_API_KEY=your_api_key
+```  
+
+
+#### Step 2: Define Search Tool  
+Create a function to fetch Google Shopping results:  
+
+```python
+def search_product(product_keywords):
+    from serpapi import GoogleSearch
+    params = {
+        "engine": "google_shopping",
+        "q": product_keywords,
+        "api_key": os.environ["SERPAPI_API_KEY"]
+    }
+    results = GoogleSearch(params).get_dict()
+    return json.dumps(results["shopping_results"][0])
+
+tools = [
+    {
+        "type": "function",
+        "function": {
+            "name": "search_product",
+            "description": "Get product details (price, specs, link) from Google Shopping",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "product_keywords": {"type": "string", "description": "Product name/keywords"}
+                },
+                "required": ["product_keywords"]
+            }
+        }
+    }
+]
+
+available_functions = {"search_product": search_product}
+```  
+
+
+#### Step 3: Compare MacBook Prices  
+Ask GPT to compare MacBook M3 and M2 prices:  
+
+```python
+def chat_with_tools(content):
+    messages = [{"role": "user", "content": content}]
+    response = client.chat.completions.create(
+        model="gpt-3.5-turbo-0125",
+        messages=messages,
+        tools=tools,
+        tool_choice="auto"
+    )
+    messages.append(response.choices[0].message)
+    
+    # Execute all tool calls
+    for tool_call in response.choices[0].message.tool_calls:
+        func = available_functions[tool_call.function.name]
+        args = json.loads(tool_call.function.arguments)
+        result = func(**args)
+        messages.append({
+            "tool_call_id": tool_call.id,
+            "role": "tool",
+            "name": tool_call.function.name,
+            "content": result
+        })
+    
+    # Get final response
+    final = client.chat.completions.create(
+        model="gpt-3.5-turbo-0125",
+        messages=messages
+    )
+    return final.choices[0].message.content
+
+print(chat_with_tools("Compare the price of MacBook M3 and MacBook M2"))
+```  
+
+Output includes prices, specs, and a comparison (e.g., *“MacBook M3 costs $1,449 vs. MacBook M2 at $999”*).  
+
+
+## 3. Completion API: Dynamic Content & Conversational AI  
+
+OpenAI’s Completion API (e.g., `text-davinci-003`) powers content generation and context-aware chatbots—no complex ML needed.  
+
+
+### 3.1 AI Customer Support with Dynamic Responses  
+
+Generate personalized support replies (no repetitive templates!):  
+
+```python
+from openai import OpenAI
+import os
+
+client = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+COMPLETION_MODEL = "text-davinci-003"
+
+def get_completion(prompt, temperature=1.0):
+    response = client.completions.create(
+        model=COMPLETION_MODEL,
+        prompt=prompt,
+        max_tokens=1024,
+        temperature=temperature
+    )
+    return response.choices[0].text.strip()
+
+prompt = (
+    "Reply to a customer in a friendly tone (call them 'friend'), "
+    "inform them their order #2021AEDG has shipped (3-day delivery), "
+    "apologize for weather-related delays, and thank them."
+)
+
+# High variability (creative replies)
+print(get_completion(prompt, temperature=1.0))  
+# Output: "Hey friend! Your order #2021AEDG is on its way—expect it in 3 days. Sorry about the weather delays, and thanks for shopping with us!"
+
+# Low variability (consistent replies)
+print(get_completion(prompt, temperature=0.0))  
+# Output: "Friend, your order #2021AEDG has shipped and will arrive in 3 days. We apologize for weather-related delays. Thank you for your purchase."
+```  
+
+
+### 3.2 Multi-Turn Chatbots with Context  
+
+Build a chatbot that remembers history (e.g., recipe questions):  
+
+```python
+def food_chatbot():
+    print("Ask me about recipes! Type 'bye' to exit.")
+    history = []
+    while True:
+        user = input("> ")
+        if user.lower() in ["bye", "exit"]:
+            print("Goodbye!")
+            break
+        
+        # Build prompt with history
+        prompt = ""
+        for i, (q, a) in enumerate(history):
+            prompt += f"Q: {q}\nA: {a}\n"
+        prompt += f"Q: {user}\nA: "
+        
+        response = get_completion(prompt, temperature=0.5)
+        print(response)
+        history.append((user, response))
+
+food_chatbot()
+```  
+
+Sample interaction:  
+```
+> How to make mapo tofu?
+A: 1. Prepare tofu, ground pork, Sichuan peppercorns...  
+> What about kung pao chicken?
+A: 1. Marinate chicken in soy sauce...  
+```  
+
+
+### 3.3 Few-Shot Learning for Sentiment Analysis  
+
+Teach GPT to classify reviews as *positive/negative* with 2 examples:  
+
+```python
+prompt = (
+    "Classify product reviews as positive or negative.\n"
+    "Review: The gold iPhone 14 Pro is stunning—camera and battery are perfect!\n"
+    "Sentiment: positive\n\n"
+    "Review: Terrible signal and battery life—never buying Apple again.\n"
+    "Sentiment: negative\n\n"
+    "Review: The new MacBook Air’s M2 chip is fast, but

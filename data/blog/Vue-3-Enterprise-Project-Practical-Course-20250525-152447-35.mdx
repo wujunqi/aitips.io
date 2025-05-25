@@ -1,0 +1,435 @@
+---
+title: "Enterprise-Grade Vue 3: Code Quality, Scalable Features, and Webpack Builds"
+date: "2024-09-30"
+tags: ["Vue 3", "TypeScript", "ESLint", "Prettier", "Webpack", "Routing"]
+series: "Vue 3 Enterprise Project Practical Course"
+categories: "frontend"
+summary: "Learn to build robust Vue 3 enterprise projects by enforcing code quality with TypeScript/ESLint, scaling features via routing standards, and configuring Webpack for production-ready builds."
+images:
+  [
+    "/static/images/banners/13.jpeg",
+  ]
+authors: ["default"]
+---
+
+# Enterprise-Grade Vue 3: Code Quality, Scalable Features, and Webpack Builds  
+
+Vue 3 has become a cornerstone for building scalable frontend applications, but enterprise projects demand more than just functionality—they require **code quality**, **maintainability**, and **production-ready tooling**. In this guide, we’ll tackle three critical areas for enterprise Vue 3 development: enforcing code standards, scaling features with routing best practices, and configuring Webpack for robust builds.  
+
+
+## Part 1: Ensure Code Quality with TypeScript & Linting  
+
+In team-based projects, inconsistent code styles and hidden bugs slow down development. Let’s use TypeScript and linting tools to enforce quality.  
+
+
+### Why TypeScript for Vue 3?  
+JavaScript’s dynamic typing leads to runtime errors (e.g., accessing `null.a.b`). TypeScript adds static typing to catch errors *during development* (via editors like VS Code) and *during compilation*.  
+
+#### Example: Catching Runtime Bugs Early  
+Consider a JavaScript snippet with a hidden bug:  
+```javascript
+const obj = { a: null };
+console.log(obj.a.b + 1); // Fails at runtime
+```  
+
+With TypeScript, we define types explicitly. The error is caught in your editor *before* running code:  
+```typescript
+type MyObject = { a: null };
+const obj: MyObject = { a: null };
+console.log(obj.a.b + 1); // Editor/compiler error: Property 'b' does not exist on type 'null'
+```  
+
+
+### Adding TypeScript to Vue 3  
+To add TypeScript to a Vue 3 project:  
+
+1. **Install dependencies**:  
+   ```bash
+   npm i -D typescript @vue/tsconfig
+   ```  
+
+2. **Configure `tsconfig.json`**:  
+   Extend Vue’s recommended config:  
+   ```json
+   {
+     "extends": "@vue/tsconfig/tsconfig.web.json",
+     "include": ["env.d.ts", "src/**/*", "src/**/*.vue"],
+     "compilerOptions": { "baseUrl": "." }
+   }
+   ```  
+
+3. **Update files**:  
+   - Set `&lt;script lang="ts"&gt;` in Vue components.  
+   - Convert `.js` files to `.ts` and add type declarations.  
+
+4. **Type Pinia Stores (Example)**:  
+   Define types for state, getters, and actions:  
+   ```typescript
+   // src/types.ts
+   import type { Store } from 'pinia';
+
+   // Declare type for order items
+   export interface MyItem { 
+     name: string; 
+     price: number; 
+     count: number; 
+   }
+
+   // Declare type for Pinia state
+   export interface MyState { 
+     text: string; 
+     list: MyItem[]; 
+   }
+
+   // Declare type for Pinia getters
+   export type MyStoreGetters = { 
+     totalPrice(state: MyState): number; 
+   };
+
+   // Declare type for Pinia actions
+   export interface MyStoreActions { 
+     updateText(text?: string): void; 
+     increase(index: number): void; 
+     decrease(index: number): void; 
+   }
+
+   // Aggregate Pinia store type
+   export type MyStore = Store&lt;
+     'my-store', 
+     MyState, 
+     MyStoreGetters, 
+     MyStoreActions
+   &gt;;
+
+   // src/store.ts
+   import { defineStore } from 'pinia';
+   import type { MyState, MyStoreGetters, MyStoreActions } from './types';
+
+   export const useMyStore = defineStore<
+     'my-store',
+     MyState,
+     MyStoreGetters,
+     MyStoreActions
+   >('my-store', {
+     state: () => ({ 
+       text: 'Address', 
+       list: [{ name: 'Apple', price: 20, count: 0 }] 
+     }),
+     getters: { 
+       totalPrice(state) { 
+         let total = 0;
+         state.list.forEach((item) => {
+           total += item.price * item.count;
+         });
+         return total;
+       } 
+     },
+     actions: { 
+       updateText(text?: string) { 
+         if (text) this.text = text; 
+       },
+       increase(index: number) { 
+         this.list[index].count += 1; 
+       },
+       decrease(index: number) { 
+         if (this.list[index].count > 0) {
+           this.list[index].count -= 1;
+         }
+       } 
+     }
+   });
+   ```  
+
+
+### ESLint + Prettier: Auto-Formatting & Quality Checks  
+ESLint enforces code quality rules (e.g., no `console.log`), while Prettier auto-formats code on save.  
+
+#### Step 1: Install Dependencies  
+```bash
+npm i -D eslint eslint-plugin-vue @vue/eslint-config-prettier @vue/eslint-config-typescript prettier
+```  
+
+#### Step 2: Configure ESLint (`.eslintrc.cjs`)  
+```javascript
+module.exports = {
+  root: true,
+  extends: [
+    'plugin:vue/vue3-essential',
+    'plugin:prettier/recommended',
+    '@vue/eslint-config-typescript/recommended',
+  ],
+  rules: {
+    quotes: ['error', 'single'], // Enforce single quotes
+    'no-console': 'error'       // Ban console.log in production
+  }
+};
+```  
+
+#### Step 3: Prettier Config (`.prettierrc.json`)  
+```json
+{
+  "tabWidth": 2,
+  "singleQuote": true,
+  "semi": true
+}
+```  
+
+#### Step 4: VS Code Setup  
+Install plugins: *Volar*, *ESLint*, *Prettier*. Enable format-on-save in `.vscode/settings.json`:  
+```json
+{
+  "editor.formatOnSave": true,
+  "[vue]": { "editor.defaultFormatter": "esbenp.prettier-vscode" }
+}
+```  
+
+#### Step 5: Lint via CLI  
+Add a script to `package.json` for CI/CD or manual checks:  
+```json
+{ "scripts": { "lint": "eslint . --ext .vue,.ts --fix" } }
+```  
+
+
+## Part 2: Scale Features with Routing Standards  
+
+Enterprise apps evolve—new features like “password reset” or “dashboard analytics” require structured scaling. Routing is the backbone of feature organization.  
+
+
+### Why Routing Standards Matter  
+Without rules, routing becomes chaotic:  
+- Conflicting URLs (e.g., `/page` vs `/Page`).  
+- Hard to add global logic (e.g., security scripts).  
+- Mixed SPA/SSR patterns cause bugs.  
+
+
+### Designing Routing Standards  
+Split routes into **server-side** (handles auth, SSR) and **client-side** (SPA navigation):  
+
+```
+# Server Routes (1-2 levels: handle auth, SSR)
+/page
+/page/manage
+
+# Client Routes (3+ levels: SPA navigation)
+/page/manage/material
+/page/manage/material/item
+```  
+
+#### Example: Server-Side Auth Middleware (Koa.js)  
+```typescript
+// server/router.ts
+import Router from '@koa/router';
+const router = new Router();
+
+router.get('/page/:pageName', checkAuth, renderPage);
+
+function checkAuth(ctx, next) {
+  if (!ctx.session.user) ctx.throw(401, 'Unauthorized');
+  return next();
+}
+```  
+
+
+### Building a “Tech Base” for Scaling  
+A “tech base” standardizes how teams add features:  
+
+- **Server-side**: Extend routes, templates, and middleware.  
+- **Client-side**: Use Vue Router sub-routes for SPA navigation.  
+
+#### Client-Side Example: Vue Router Sub-Routes  
+```typescript
+// src/router.ts
+import { createRouter, createWebHistory } from 'vue-router';
+import ManageLayout from './views/ManageLayout.vue';
+import MaterialPage from './views/MaterialPage.vue';
+import MaterialItemPage from './views/MaterialItemPage.vue';
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    {
+      path: '/page/manage',
+      component: ManageLayout,
+      children: [
+        { path: 'material', component: MaterialPage },
+        { path: 'material/item', component: MaterialItemPage }
+      ]
+    }
+  ]
+});
+
+export default router;
+```  
+
+
+### When to Use Micro-Frontends?  
+Micro-frontends solve **multi-framework aggregation** (e.g., mixing Vue and React). For single-framework apps (like our Vue 3 project), custom routing standards are simpler and avoid over-engineering.  
+
+
+## Part 3: Enterprise-Grade Builds with Webpack  
+
+While Vite is Vue’s modern dev tool, Webpack’s mature ecosystem makes it ideal for enterprise projects with complex legacy code or strict stability requirements.  
+
+
+### Webpack vs Vite: Key Differences  
+| Feature          | Webpack                          | Vite                            |
+|------------------|----------------------------------|---------------------------------|
+| **Focus**        | Bundler (specializes in building) | Dev toolchain (prioritizes speed) |
+| **Ecosystem**    | Extensive loaders/plugins        | Smaller ecosystem              |
+| **Out-of-the-Box**| Requires config (loaders/plugins)| Built-in dev server, HMR       |  
+
+
+### Configuring Webpack for Vue 3  
+
+#### 1. Project Structure  
+```
+.
+├── dist/          # Build output
+├── src/           # Source code
+│   ├── app.vue
+│   └── index.js
+├── webpack.config.js
+└── package.json
+```  
+
+#### 2. Install Dependencies  
+```bash
+npm i vue
+npm i -D webpack webpack-cli vue-loader css-loader mini-css-extract-plugin
+```  
+
+#### 3. Webpack Config (`webpack.config.js`)  
+```javascript
+const path = require('path');
+const { VueLoaderPlugin } = require('vue-loader');
+const MiniCssExtractPlugin = require('mini-css-extract-plugin');
+
+module.exports = {
+  mode: 'production',
+  entry: { index: path.join(__dirname, 'src/index.js') },
+  output: { 
+    path: path.join(__dirname, 'dist'), 
+    filename: '[name].js' 
+  },
+  module: {
+    rules: [
+      { test: /\.vue$/, use: 'vue-loader' },
+      { 
+        test: /\.(css|less)$/, 
+        use: [MiniCssExtractPlugin.loader, 'css-loader'] 
+      }
+    ]
+  },
+  plugins: [
+    new VueLoaderPlugin(),
+    new MiniCssExtractPlugin({ filename: '[name].css' })
+  ],
+  externals: { vue: 'window.Vue' } // Exclude Vue from bundle
+};
+```  
+
+
+### Dev vs Production Modes  
+
+#### Development Mode: Fast Iteration  
+- Enable hot reloading, source maps, and a dev server.  
+- Add `webpack-dev-server` and `html-webpack-plugin`:  
+  ```bash
+  npm i -D webpack-dev-server html-webpack-plugin
+  ```  
+
+Update `webpack.config.js` for dev mode (use `webpack-merge` to share configs):  
+```javascript
+const { merge } = require('webpack-merge');
+const HtmlWebpackPlugin = require('html-webpack-plugin');
+
+const baseConfig = { /* Base config from above */ };
+
+const devConfig = merge(baseConfig, {
+  mode: 'development',
+  devtool: 'inline-cheap-module-source-map',
+  devServer: { 
+    static: path.join(__dirname), 
+    port: 6001 
+  },
+  plugins: [
+    new HtmlWebpackPlugin({ template: './index.html' })
+  ]
+});
+
+module.exports = process.env.NODE_ENV === 'development' ? devConfig : baseConfig;
+```  
+
+#### Production Mode: Optimization  
+- Minify JS/CSS with `terser-webpack-plugin` and `css-minimizer-webpack-plugin`.  
+- Use CDNs for vendor code (e.g., Vue runtime).  
+
+Install optimizers:  
+```bash
+npm i -D terser-webpack-plugin css-minimizer-webpack-plugin
+```  
+
+Update config for production:  
+```javascript
+const TerserPlugin = require('terser-webpack-plugin');
+const CssMinimizerPlugin = require('css-minimizer-webpack-plugin');
+
+const prodConfig = merge(baseConfig, {
+  mode: 'production',
+  optimization: {
+    minimizer: [new TerserPlugin(), new CssMinimizerPlugin()]
+  },
+  plugins: [
+    new HtmlWebpackPlugin({
+      template: './index.html',
+      templateParameters: {
+        js: ['https://unpkg.com/vue@3/dist/vue.runtime.global.js', './index.js']
+      }
+    })
+  ]
+});
+
+module.exports = process.env.NODE_ENV === 'production' ? prodConfig : devConfig;
+```  
+
+
+## Final Thoughts  
+
+Enterprise Vue 3 development hinges on three pillars:  
+1. **Code Quality**: TypeScript catches bugs early; ESLint/Prettier enforce consistency.  
+2. **Scalable Features**: Routing standards prevent technical debt; a “tech base” streamlines updates.  
+3. **Robust Builds**: Webpack’s ecosystem ensures stability for complex projects (while Vite suits greenfield apps).  
+
+By combining these practices, you’ll build Vue 3 apps that scale with your team and business needs. Remember: tools are means to an end—prioritize *problems* over *frameworks*.  
+
+
+### Visual Summaries  
+
+#### TypeScript’s Role in Bug Prevention  
+```mermaid
+flowchart LR
+    A[Write JS Code&lt;br /&gt;Potential Type Bug] --> B[Run in Browser&lt;br /&gt;Runtime Error]
+    C[Write TS Code&lt;br /&gt;Explicit Types] --> D[Editor/Compiler Checks&lt;br /&gt;Early Error Detection]
+    A --> C
+    D --> E[Fix Issues Before Runtime]
+```  
+
+#### Routing Layers for Scalability  
+```mermaid
+flowchart TB
+    SR[Server Routes&lt;br /&gt;/page, /page/manage] --> BR[Browser Routes&lt;br /&gt;/page/manage/material, ...]
+    SR --> Auth[Auth Middleware&lt;br /&gt;Check Login Status]
+    SR --> Render[Render Page&lt;br /&gt;SSR or SPA]
+    BR --> Frontend[Frontend Routing&lt;br /&gt;Vue Router Sub-Routes]
+```  
+
+#### Webpack Configuration Flow  
+```mermaid
+flowchart LR
+    ProjectSetup[Project Structure&lt;br /&gt;src/, dist/, webpack.config.js] --> InstallDeps[Install Dependencies&lt;br /&gt;vue, vue-loader, webpack等]
+    InstallDeps --> ConfigWebpack[Configure Webpack&lt;br /&gt;Entry, Output, Loaders, Plugins]
+    ConfigWebpack --> DevMode[Dev Mode&lt;br /&gt;devServer, HMR, Source Maps]
+    ConfigWebpack --> ProdMode[Prod Mode&lt;br /&gt;Code Minification, CDN, Optimization]
+    DevMode --> RunDev[Run npm run dev&lt;br /&gt;Local Development Server]
+    ProdMode --> RunBuild[Run npm run build&lt;br /&gt;Production Bundle]
+```

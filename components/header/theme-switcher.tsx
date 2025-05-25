@@ -15,17 +15,17 @@ import { Fragment, useEffect, useState } from 'react'
 
 const THEMES = [
   {
-    label: '亮色',
+    label: 'Light',
     value: 'light',
     icon: Sun,
   },
   {
-    label: '暗色',
+    label: 'Dark',
     value: 'dark',
     icon: MoonStar,
   },
   {
-    label: '系统',
+    label: 'System',
     value: 'system',
     icon: Monitor,
   },
@@ -35,7 +35,7 @@ export function ThemeSwitcher() {
   let [mounted, setMounted] = useState(false)
   let { theme, setTheme, resolvedTheme } = useTheme()
 
-  // 当在客户端挂载时，现在我们可以显示UI
+  // When mounted on client, now we can show the UI
   useEffect(() => setMounted(true), [])
 
   return (
@@ -45,7 +45,7 @@ export function ThemeSwitcher() {
           className="flex items-center justify-center rounded p-1.5 hover:bg-gray-200 dark:hover:bg-gray-700"
           data-umami-event="nav-theme-switcher"
         >
-          <MenuButton aria-label="主题切换器">
+          <MenuButton aria-label="Theme switcher">
             {mounted ? (
               resolvedTheme === 'dark' ? (
                 <MoonStar strokeWidth={1.5} size={22} />

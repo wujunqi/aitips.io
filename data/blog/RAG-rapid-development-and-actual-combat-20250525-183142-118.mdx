@@ -1,0 +1,364 @@
+---
+title: 'Mastering RAG: From Building Foundations to Optimizing Enterprise-Grade Workflows'
+date: '2024-10-01'
+tags: ['RAG', 'LangChain', 'Vector Database', 'Document Parsing', 'LLM']
+series: "RAG rapid development and actual combat"
+categories: "ai"
+summary: 'Learn to build, optimize, and evaluate RAG applications with LangChain, covering document parsing, retrieval enhancement, and production-ready techniques.'
+images:
+  [
+    '/static/images/banners/82.jpeg',
+  ]
+authors: ['default']
+---
+
+Retrieval-Augmented Generation (RAG) has emerged as a cornerstone for building context-aware LLM applications, bridging the gap between static knowledge bases and dynamic user queries. In this guide, we’ll walk through **building a production-ready RAG system** from scratch, optimizing its retrieval accuracy, and tackling complex document parsing challenges—all using industry-standard tools and practices popular in North American dev communities.  
+
+
+## Part 1: Building a Basic RAG Application  
+
+### Tech Stack & Architecture  
+We’ll use **LangChain** as the backbone for orchestrating LLM workflows. Here’s our toolkit (adapted for North American ecosystems):  
+- **Document Parsing**: `PyPDF` (or `pdfplumber`/`PyMuPDF` for advanced use cases)  
+- **Text Splitting**: `RecursiveCharacterTextSplitter` (preserves semantic boundaries like paragraphs)  
+- **Embedding Model**: `bge-small-zh-v1.5` (efficient Chinese-focused vector model; use `all-MiniLM-L6-v2` for English if preferred)  
+- **Vector Database**: `Faiss` (Meta’s efficient similarity search library)  
+- **LLM**: `Anthropic Claude` (cloud API; replace with OpenAI GPT-4/Azure OpenAI as needed)  
+
+Visualize the RAG pipeline:  
+
+```mermaid
+flowchart LR
+    A[Document Parsing&lt;br /&gt;PDF, Word, etc.] --> B[Text Splitting&lt;br /&gt;RecursiveCharacterTextSplitter]
+    B --> C[Embedding Generation&lt;br /&gt;bge-small-zh-v1.5]
+    C --> D[Vector Storage&lt;br /&gt;Faiss]
+    E[User Query] --> F[Query Embedding&lt;br /&gt;Same Model]
+    F --> G[Vector Search&lt;br /&gt;Faiss]
+    G --> H[Retrieve Top-k Chunks]
+    H --> I[Prompt Construction&lt;br /&gt;Query + Chunks]
+    I --> J[LLM Generation&lt;br /&gt;Claude]
+    J --> K[Final Response]
+```  
+
+
+### Setup Development Environment  
+1. **Create a Virtual Environment** (isolates project dependencies):  
+   ```bash
+   python3 -m venv rag_env
+   source rag_env/bin/activate  # Linux/macOS
+   # rag_env\Scripts\activate  # Windows
+   ```  
+
+2. **Install Dependencies** (LangChain, parsing tools, embeddings, vector DB, LLM SDK):  
+   ```bash
+   pip install langchain langchain_community pypdf sentence-transformers faiss-cpu anthropic
+   ```  
+
+3. **Prepare Test Data**  
+   Clone the GitHub repo (adapted from the original Gitee source) for sample PDFs and code:  
+   ```bash
+   git clone https://github.com/techleadcy/rag_app.git
+   ```  
+
+
+### Core Pipeline Implementation  
+We break the RAG workflow into **indexing** (document → vectors), **retrieval** (query → relevant chunks), and **generation** (chunks + query → LLM response).  
+
+
+#### 1. Indexing Pipeline: Document → Vectors  
+This stage parses documents, splits text, generates embeddings, and stores vectors in Faiss.  
+
+```python
+from langchain_community.document_loaders import PyPDFLoader
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from sentence_transformers import SentenceTransformer
+import faiss
+import numpy as np
+import os
+from anthropic import Anthropic
+
+# Configure LLM (Anthropic Claude)
+anthropic = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+llm_model = "claude-3-sonnet"  # Replace with your preferred LLM
+
+def load_embedding_model():
+    """Load the bge-small-zh-v1.5 embedding model (or swap for all-MiniLM-L6-v2 for English)."""
+    model_path = os.path.abspath('rag_app/bge-small-zh-v1.5')
+    embedding_model = SentenceTransformer(model_path)
+    print(f"Embedding model max sequence length: {embedding_model.max_seq_length}")
+    return embedding_model
+
+def indexing_process(pdf_path, embedding_model):
+    """Parse a PDF, split text into chunks, generate embeddings, and store in Faiss."""
+    # Step 1: Load & parse PDF
+    pdf_loader = PyPDFLoader(pdf_path, extract_images=False)
+    pdf_pages = pdf_loader.load()
+    pdf_text = "\n".join([page.page_content for page in pdf_pages])
+    print(f"Total characters in PDF: {len(pdf_text)}")
+
+    # Step 2: Split text into chunks
+    text_splitter = RecursiveCharacterTextSplitter(
+        chunk_size=512,  # Character count per chunk (not tokens)
+        chunk_overlap=128  # Overlap between chunks for context retention
+    )
+    chunks = text_splitter.split_text(pdf_text)
+    print(f"Number of chunks generated: {len(chunks)}")
+
+    # Step 3: Generate embeddings for chunks
+    embeddings = [
+        embedding_model.encode(chunk, normalize_embeddings=True) 
+        for chunk in chunks
+    ]
+    embeddings_np = np.array(embeddings)
+
+    # Step 4: Store embeddings in Faiss
+    dimension = embeddings_np.shape[1]
+    index = faiss.IndexFlatIP(dimension)  # Uses cosine similarity for search
+    index.add(embeddings_np)
+
+    return index, chunks
+```  
+
+
+#### 2. Retrieval Pipeline: Query → Relevant Chunks  
+Convert user queries to embeddings, then find the most similar chunks in Faiss.  
+
+```python
+def retrieval_process(query, index, chunks, embedding_model, top_k=3):
+    """Generate query embeddings and retrieve top-k relevant chunks from Faiss."""
+    # Embed the user query
+    query_embedding = embedding_model.encode(query, normalize_embeddings=True)
+    query_embedding = np.array([query_embedding])  # Format for Faiss
+
+    # Search Faiss for top-k similar chunks
+    distances, indices = index.search(query_embedding, top_k)
+
+    # Retrieve and return the top chunks
+    results = []
+    for i in range(top_k):
+        chunk = chunks[indices[0][i]]
+        results.append(chunk)
+        print(f"Chunk {i} (similarity score: {distances[0][i]}):\n{chunk[:100]}...")  # Truncate for readability
+
+    return results
+```  
+
+
+#### 3. Generation Pipeline: Chunks + Query → LLM Response  
+Construct a prompt with retrieved chunks and the user query, then call the LLM.  
+
+```python
+def generate_process(query, chunks):
+    """Build a prompt with retrieved chunks and generate a response using Claude."""
+    # Build context from retrieved chunks
+    context = "\n\n".join([f"Reference {i+1}:\n{chunk}" for i, chunk in enumerate(chunks)])
+    prompt = f"Answer the question using the provided references:\n\nQuestion: {query}\n\n{context}"
+
+    # Call the Claude API
+    try:
+        response = anthropic.messages.create(
+            model=llm_model,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=1024  # Adjust based on use case
+        )
+        return response.content[0].text
+    except Exception as e:
+        print(f"LLM generation error: {e}")
+        return None
+```  
+
+
+#### 4. Test the Full Pipeline  
+Run the workflow with a sample query to validate end-to-end functionality.  
+
+```python
+def main():
+    # Example query about industry challenges in a report
+    query = "What industries are covered in the report, and what challenges do they face?"
+    
+    # Load embedding model
+    embedding_model = load_embedding_model()
+    
+    # Index a sample PDF
+    index, chunks = indexing_process('rag_app/test_report.pdf', embedding_model)
+    
+    # Retrieve relevant chunks
+    retrieved_chunks = retrieval_process(query, index, chunks, embedding_model)
+    
+    # Generate LLM response
+    response = generate_process(query, retrieved_chunks)
+    print(f"\nRAG Response:\n{response}")
+
+if __name__ == "__main__":
+    main()
+```  
+
+
+## Part 2: Optimizing RAG Retrieval & Evaluation  
+
+Even a basic RAG pipeline can fail if retrieval is inaccurate. Let’s add **precision-boosting techniques** and **evaluation workflows** to ensure reliability.  
+
+
+### 1. Data Cleaning & Preprocessing  
+Clean “dirty” data *before* text splitting to reduce noise:  
+- **Remove Redundant Content**: Deduplicate repeated clauses (e.g., legal boilerplate).  
+- **Normalize Formatting**: Fix extra spaces, inconsistent indentation, or misaligned text.  
+- **Strip Irrelevant Info**: Remove headers, footers, or copyright notices.  
+
+Example (deduplication):  
+```python
+def clean_text(text):
+    """Remove duplicate lines from text."""
+    lines = text.split('\n')
+    unique_lines = list(dict.fromkeys(lines))  # Preserve order while deduplicating
+    return '\n'.join(unique_lines)
+
+# Integrate into indexing: pdf_text = clean_text(pdf_text)
+```  
+
+
+### 2. Query Expansion  
+Combat “narrow query” limitations by generating semantically similar queries. Use an LLM to expand the original query:  
+
+```python
+def expand_query(original_query, llm):
+    """Generate 3 rephrased queries to improve retrieval coverage."""
+    prompt = f"""Generate 3 rephrased versions of the question to capture different semantic angles.
+    Original question: {original_query}
+    Output: One query per line."""
+    response = llm.invoke(prompt)
+    return response.content.split('\n')
+
+# Example: expand "What challenges do industries face?" → ["Challenges in industry adoption?", ...]
+```  
+
+Retrieve results for *all* expanded queries, then merge and re-rank them.  
+
+
+### 3. Self-Querying  
+Extract metadata (e.g., tags, dates) from queries to filter results. Use an LLM to parse key fields:  
+
+```python
+def self_query(original_query, llm):
+    """Extract key metadata (e.g., industries, topics) from the query."""
+    prompt = f"""Extract comma-separated keywords (metadata) from the question.
+    Question: {original_query}
+    Output: Keywords only."""
+    response = llm.invoke(prompt)
+    return response.content.split(',')
+
+# Example: "Manufacturing challenges in 2024" → ["manufacturing", "2024"]
+```  
+
+Use these keywords to filter chunks *before* vector search (e.g., check if chunk text contains the keyword).  
+
+
+### 4. Prompt Compression  
+Trim irrelevant info from retrieved chunks to focus on what matters:  
+
+```python
+def compress_prompt(query, chunks, llm):
+    """Compress retrieved chunks to only include info relevant to the query."""
+    prompt = f"""Compress these chunks to retain only information relevant to: {query}
+    Chunks: {chunks}
+    Output: Concise, relevant paragraphs (one per line)."""
+    response = llm.invoke(prompt)
+    return response.content.split('\n')
+```  
+
+
+### 5. RAG Evaluation Metrics  
+Measure performance with **3 core metrics** to identify bottlenecks:  
+- **Context Relevancy (CR)**: Do retrieved chunks match the query’s intent?  
+- **Answer Relevancy (AR)**: Does the LLM’s response actually answer the query?  
+- **Faithfulness (F)**: Is the response factually accurate (no hallucinations)?  
+
+Score each metric on a 0–1 scale (e.g., `1=perfect`, `0=incorrect`). Use a mix of **LLM auto-scoring** (fast but prone to bias) and **human review** (slow but precise) for accuracy.  
+
+
+## Part 3: Advanced Document Parsing for RAG  
+
+RAG’s success hinges on **high-quality document parsing**. Let’s tackle multi-format and PDF-specific challenges.  
+
+
+### LangChain Document Loaders  
+LangChain’s `document_loaders` handle 100+ formats (PDF, Word, PPT, etc.). Here’s a multi-format loader:  
+
+```python
+from langchain_community.document_loaders import (
+    PDFPlumberLoader, TextLoader, UnstructuredWordDocumentLoader
+)
+
+def load_document(file_path):
+    """Load and parse documents of various formats (PDF, TXT, DOCX, etc.)."""
+    ext = os.path.splitext(file_path)[1].lower()
+    loaders = {
+        ".pdf": PDFPlumberLoader,
+        ".txt": TextLoader,
+        ".docx": UnstructuredWordDocumentLoader,
+        # Add more formats (e.g., .pptx, .xlsx) as needed
+    }
+    loader_cls = loaders.get(ext)
+    if not loader_cls:
+        raise ValueError(f"Unsupported file format: {ext}")
+    loader = loader_cls(file_path)
+    return loader.load()
+
+def batch_load(folder_path, text_splitter):
+    """Batch process all documents in a folder, split into chunks."""
+    all_chunks = []
+    for file in os.listdir(folder_path):
+        file_path = os.path.join(folder_path, file)
+        if os.path.isfile(file_path):
+            docs = load_document(file_path)
+            text = "\n".join([doc.page_content for doc in docs])
+            chunks = text_splitter.split_text(text)
+            all_chunks.extend(chunks)
+    return all_chunks
+
+# Usage:
+text_splitter = RecursiveCharacterTextSplitter(chunk_size=512, chunk_overlap=128)
+chunks = batch_load("rag_app/data_folder", text_splitter)
+```  
+
+
+### PDF Parsing Deep Dive  
+PDFs are notoriously hard to parse. Choose tools based on document type:  
+
+#### 1. Electronic PDFs (Text-Based)  
+Use **rule-based libraries** like `pdfplumber` (excellent for tables) or `PyMuPDF` (fast text extraction):  
+
+```python
+# pdfplumber example (extracts text + tables)
+from langchain_community.document_loaders import PDFPlumberLoader
+loader = PDFPlumberLoader("report.pdf")
+docs = loader.load()
+```  
+
+#### 2. Scanned PDFs (Image-Based)  
+Use **OCR + layout parsing** with tools like `LayoutParser` (deep learning for structure) or commercial services (e.g., AWS Textract, Google Cloud Vision):  
+
+```python
+# LayoutParser example (requires GPU for best performance)
+from layoutparser import Document
+pdf = Document.load_pdf("scanned_report.pdf")
+text = "\n".join([block.text for block in pdf.get_blocks()])
+```  
+
+#### 3. Complex Layouts (Tables, Diagrams)  
+For mixed content, use **hybrid approaches**:  
+- Extract text with `pdfplumber`  
+- Extract tables with `camelot`  
+- Extract images with `PyMuPDF`  
+- Use an LLM to caption diagrams (e.g., “This bar chart shows revenue growth across 3 quarters”)  
+
+
+## Conclusion  
+Building a RAG system involves balancing **pipeline efficiency**, **retrieval accuracy**, and **document parsing quality**. By leveraging LangChain, Faiss, and modern LLMs, you can create applications that deliver context-aware, accurate responses—whether you’re working with PDFs, Word docs, or custom enterprise data.  
+
+Next steps to explore:  
+- **Vector Database Persistence**: Use managed services like Pinecone or Chroma for production.  
+- **Hybrid Search**: Combine keyword search with vector search for better recall.  
+- **Low-Latency Optimization**: Cache embeddings, optimize chunking, and use streaming LLMs.  
+
+All code examples are available on [GitHub](https://github.com/techleadcy/rag_app)—clone the repo and start experimenting!

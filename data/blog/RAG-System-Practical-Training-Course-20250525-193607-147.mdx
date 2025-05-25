@@ -1,0 +1,280 @@
+---
+title: "Modernizing Legacy MIS Systems with Retrieval-Augmented Generation (RAG): A Hands-On Guide"
+date: "2025-05-25"
+tags: ["RAG", "Python", "AI", "MIS", "Virtual Environments"]
+series: "RAG System Practical Training Course"
+categories: "backend"
+summary: "Learn how to modernize legacy MIS systems using RAG to reduce user steps, improve efficiency, and set up the development environment. Explore core implementations like structured query generation, data processing, and LLM integration."
+images:
+  [
+    '/static/images/banners/62.jpeg',
+  ]
+authors: ['default']
+---
+
+# Modernizing Legacy MIS Systems with Retrieval-Augmented Generation (RAG): A Hands-On Guide
+
+For traditional software developers looking to enter the AI era, **Retrieval-Augmented Generation (RAG)** offers one of the most accessible onramps. Among the paths to adopt RAG—switching jobs, launching new projects, or modernizing existing systems—the *third option (modernizing legacy systems)* is the most feasible for most teams. This guide walks you through transforming a legacy Management Information System (MIS) with RAG, from justifying the project to implementing core features.  
+
+
+## Why Modernize Legacy MIS with RAG?  
+Before convincing stakeholders, you need to demonstrate **tangible benefits**. RAG’s biggest value here is *reducing user effort*:  
+
+
+### 1. Querying Data  
+Legacy workflow (e.g., sales reconciliation in an ERP):  
+```mermaid
+flowchart LR
+    A[Navigate to Query Page] --> B[Open Query Interface]
+    B --> C[Input N Filters]
+    C --> D[Click "Search"]
+```  
+Total steps: \( 2 + N + 1 \).  
+
+With RAG (natural language queries):  
+```mermaid
+flowchart LR
+    A[Enter Natural Language Query] --> B[Click "Submit"]
+    B --> C[Parse & Execute Query]
+```  
+Total steps: \( 2 \). For systems with complex filters (\( N \gg 1 \)), this saves significant time.  
+
+
+### 2. Entering Data  
+Legacy workflow:  
+```mermaid
+flowchart LR
+    A[Navigate to Data Entry Page] --> B[Open Entry Interface]
+    B --> C[Click "New"]
+    C --> D[Fill N Fields]
+    D --> E[Click "Save"]
+```  
+Total steps: \( 3 + N + 1 \).  
+
+With RAG (natural language entry):  
+```mermaid
+flowchart LR
+    A[Enter Natural Language Request] --> B[Click "Submit"]
+    B --> C[Parse Request → Structured Data]
+    C --> D[Write to Database]
+```  
+Total steps: \( 2 \).  
+
+
+### 3. Voice Input (Optional Enhancement)  
+Pairing RAG with accurate voice-to-text tools (e.g., Windows Speech Recognition) further reduces manual input—though this depends on OS/tooling, not application code.  
+
+
+## Before & After: A Sales Reconciliation Example  
+Let’s use a *sales reconciliation module* in a legacy ERP to illustrate RAG’s impact.  
+
+### Legacy Workflow (Data Entry)  
+```mermaid
+flowchart LR
+    A[Open "Sales Management" Menu] --> B[Select "Sales Reconciliation" Submenu]
+    B --> C[Click "Add" Button]
+    C --> D[Fill N Input Fields]
+    D --> E[Click "Submit"]
+```  
+
+### RAG-Enhanced Workflow  
+```mermaid
+flowchart LR
+    A[Enter Natural Language Request&lt;br /&gt;(e.g., "Log a sale to Acme Corp for $10k")] --> B[Click "Submit"]
+    B --> C[Parse Request → Structured Data]
+    C --> D[Write to Database]
+```  
+
+We retain the legacy UI as a fallback—some users prefer familiarity, and RAG may not handle edge cases perfectly at first.  
+
+
+## Setting Up Your Development Environment  
+To run the RAG-enhanced MIS demo, we use **Python 3.9** and **Miniconda** (for isolated virtual environments).  
+
+
+### Step 1: Install Miniconda (Windows 11)  
+1. Download Miniconda for Python 3.9: [Miniconda Installer](https://docs.conda.io/en/latest/miniconda.html)  
+2. Run the installer with default settings.  
+3. Verify installation: Open `Anaconda Powershell Prompt` and run `conda --version`.  
+
+
+### Step 2: Create a Virtual Environment  
+```powershell
+conda create -n rag-mis python=3.9
+conda activate rag-mis
+```  
+
+
+### Step 3: Run the Demo System  
+1. Clone the demo repository:  
+   ```bash
+   git clone https://github.com/weiminye/time-geekbang-org-rag.git
+   cd time-geekbang-org-rag/实战案例1/改造前
+   ```  
+
+2. Install dependencies:  
+   ```powershell
+   pip install -r requirements.txt
+   ```  
+
+3. Initialize the database and start the server:  
+   ```powershell
+   python manage.py migrate
+   python manage.py runserver
+   ```  
+
+4. Verify: Visit `http://127.0.0.1:8000/` in your browser—you should see the MIS interface.  
+
+
+## Core RAG Implementations  
+Now, let’s dive into the code powering RAG features: *structured query generation*, *data retrieval*, and *LLM-powered responses*.  
+
+
+### 1. Generating Structured Queries from Natural Language  
+The goal: Convert user questions (e.g., *“Show Acme Corp’s sales”*) into a JSON format the system can process.  
+
+
+#### Step 1: Construct LLM Guidance with Examples  
+We use a `messages` array to guide the LLM. For sales reconciliation, we define modules as numbered options and provide examples:  
+
+```python
+from home.models import Conversation  # Django model for conversation history
+
+def build_structured_query_messages(previous_input, user_input):
+    # Combine previous context with new input
+    full_input = f"{previous_input} {user_input}" if previous_input else user_input
+
+    return [
+        {
+            "role": "user",
+            "content": f"""
+            Return a JSON object based on the user's input. Use module numbers:
+             1. Sales Reconciliation
+             2. Quotes
+             3. Sales Orders
+             4. Deliveries
+             5. Returns
+             6. Other
+
+            Examples:
+            - User: "Show payments for Acme Corp"
+              System: {{"module": 1, "customer_name": "Acme Corp"}}
+            - User: "Hello"
+              System: {{"module": 6, "other_data": null}}
+
+            User: {full_input}
+            System:
+            """
+        }
+    ]
+```  
+
+
+#### Step 2: Handle LLM Responses (with Retries)  
+LLMs may return non-JSON text (e.g., extra explanations). We clean output and retry on failure:  
+
+```python
+import json
+import requests  # For LLM API calls
+
+def get_structured_query(user_input, max_retries=2):
+    retries = 0
+    while retries <= max_retries:
+        try:
+            # Fetch previous user input from conversation history
+            previous_input = get_previous_user_input()
+            messages = build_structured_query_messages(previous_input, user_input)
+            
+            # Call LLM (e.g., Ernie Lite 8k)
+            llm_response = call_llm(messages)  # Implements API request
+            cleaned_response = clean_llm_output(llm_response)  # Removes markdown, extra text
+            return json.loads(cleaned_response)
+        except (json.JSONDecodeError, Exception) as e:
+            retries += 1
+    return None  # Fallback if retries fail
+
+def clean_llm_output(text):
+    # Remove markdown artifacts and extra text
+    return text.replace("```json", "").replace("```", "").strip()
+
+def get_previous_user_input():
+    previous_input = ""
+    # Fetch unresolved conversations from the database
+    previous_conversations = Conversation.objects.filter(is_resolved=False).order_by('created_time')
+    for conv in previous_conversations:
+        if conv.role == 'user' and conv.content:
+            previous_input += conv.content
+    return previous_input
+```  
+
+
+### 2. Retrieving & Formatting Data  
+Once we have a structured query (e.g., `{"module": 1, "customer_name": "Acme Corp"}`), we query the database and format results for the LLM:  
+
+```python
+from django.core import serializers
+
+def query_database(structured_query):
+    module = structured_query.get("module")
+    if module == 1:  # Sales Reconciliation
+        customer = structured_query.get("customer_name")
+        return SalesRecord.objects.filter(customer__icontains=customer)
+    # Extend for other modules (Quotes, Orders, etc.)
+    return None
+
+def format_results_for_llm(query_results):
+    # Convert queryset to human-readable text
+    json_str = serializers.serialize("json", query_results)
+    data = json.loads(json_str)
+    output = ""
+    for item in data:
+        for key, value in item["fields"].items():
+            output += f"{key}: {value}\n"
+    return output
+```  
+
+
+### 3. Generating LLM Responses  
+With formatted data, we prompt the LLM to answer the user’s question concisely:  
+
+```python
+def generate_llm_response(formatted_data, user_question):
+    messages = [
+        {
+            "role": "user",
+            "content": f"""
+            You know this information:
+            {formatted_data}
+
+            Answer the user's question simply and directly: {user_question}
+            """
+        }
+    ]
+    llm_response = call_llm(messages)
+    return clean_llm_output(llm_response)
+```  
+
+
+### 4. Managing Conversation History  
+We store interactions in a database to maintain context across queries:  
+
+```python
+def save_conversation(role, content, processed_content=None, payload=None, include_in_llm=False):
+    record = Conversation()
+    record.role = role
+    record.content = content
+    record.processed_content = processed_content
+    record.payload = payload
+    record.include_in_llm = include_in_llm
+    record.save()
+```  
+
+
+## Key Takeaways  
+1. **Stakeholder Buy-In**: Focus on *productivity gains* (e.g., reduced user steps) to justify RAG modernization.  
+2. **Environment Isolation**: Use Miniconda to manage Python dependencies—critical for legacy system stability.  
+3. **LLM Guidance**: Use clear instructions, examples, and retries to handle unreliable LLM outputs.  
+4. **Fallback Interfaces**: Retain legacy UIs for users who prefer them or for RAG edge cases.  
+
+
+In the next part of this series, we’ll explore advanced RAG techniques like context window management and performance optimization. Stay tuned!

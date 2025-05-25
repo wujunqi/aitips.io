@@ -1,0 +1,263 @@
+---
+title: "Database Monitoring Deep Dive: Key Concepts, Metrics, and Best Practices for MySQL & Redis"
+date: "2025-05-25"
+tags: ["Monitoring", "MySQL", "Redis", "Time Series Database", "Observability"]
+series: "Operational Notes of Operation and Maintenance Monitoring System"
+categories: "devops"
+summary: "This guide explores core monitoring concepts (metrics, time series databases, alerting) and applies Google’s Four Golden Signals to MySQL and Redis. Learn how to track latency, traffic, errors, and saturation, with practical collection strategies using tools like Prometheus, InfluxDB, and Categraf."
+images:
+  [
+    "/static/images/banners/35.jpeg",
+  ]
+authors: ["default"]
+---
+
+## Introduction  
+Databases like MySQL and Redis are the backbone of modern applications, so monitoring their health is non-negotiable for reliability, performance, and troubleshooting. In this guide, we’ll break down **core monitoring concepts** (metrics, time series databases, alerting) and apply *Google’s Four Golden Signals* (latency, traffic, errors, saturation) to MySQL and Redis. Let’s dive in!  
+
+
+## Part 1: Core Monitoring Concepts  
+Before analyzing specific databases, let’s clarify fundamental concepts that power effective monitoring.  
+
+
+### 1. What is "Monitoring"?  
+The term has two flavors:  
+- **Narrow definition**: Data collection + visualization (e.g., “monitor Redis” = gather metrics like memory usage and graph them).  
+- **Broad definition**: The *entire system* (data collection, storage, alerting, and incident resolution).  
+
+
+### 2. Monitoring Metrics: How Are They Identified?  
+Metrics are numeric data points (e.g., CPU usage, query latency). Different tools use 3 common patterns to identify metrics:  
+
+#### Pattern 1: Global Unique String  
+Older tools like **Graphite** and **Collectd** use a single string (e.g., `host.10.2.3.4.mem_used_percent`) to uniquely identify a metric. While simple, this struggles with *dimensionality* (e.g., aggregating metrics by service, method, or status code requires messy string parsing).  
+
+Example JSON for a metric:  
+```json
+{
+  "name": "host.10.2.3.4.mem_used_percent",
+  "points": [
+    {"clock": 1662449136, "value": 45.4},
+    {"clock": 1662449166, "value": 43.2}
+  ]
+}
+```  
+
+#### Pattern 2: Label Sets (Tags)  
+Tools like **OpenTSDB** and **Prometheus** use *key-value labels* to add context. For example, a metric might include `schema=foo` and `host=db1`. Prometheus even treats the metric name as a special label (`__name__`).  
+
+Prometheus’ `TimeSeries` protobuf structure (no dedicated `metric` field—labels include the metric name):  
+```protobuf
+message TimeSeries {
+  repeated Label labels   = 1 [(gogoproto.nullable) = false];
+  repeated Sample samples = 2 [(gogoproto.nullable) = false];
+}
+```  
+
+#### Pattern 3: InfluxDB Format  
+InfluxDB optimizes for efficiency with a structured string:  
+`measurement,tag_set field_set timestamp`  
+
+Example (adapting OpenTSDB data to InfluxDB):  
+```plain
+mysql,schema=foo,host=db1 bytes_received=327810227706,bytes_sent=6604859181710 1287333217000000000
+```  
+
+
+### 3. Metric Types (Prometheus Focus)  
+Prometheus defines 4 critical types, each serving a unique use case:  
+
+| Type       | Purpose                                                                 | Example                          |  
+|------------|-------------------------------------------------------------------------|----------------------------------|  
+| `Gauge`    | Tracks *current values* (can increase/decrease).                        | Memory usage, queue length       |  
+| `Counter`  | Tracks *monotonic increases* (resets on service restarts).              | Network packets received         |  
+| `Histogram`| Tracks *distributions* (e.g., latency percentiles) via pre-defined buckets. | API response times (90th percentile) |  
+| `Summary`  | Calculates *percentiles on the client side* (avoids server-side computation). | Request latency across microservices |  
+
+Key note: Metric types guide *client-side logic* (e.g., Prometheus SDKs auto-generate bucket metrics for `Histogram`). Storage systems like Prometheus don’t enforce type—they just store timestamps and values.  
+
+
+### 4. Time Series Databases (TSDBs)  
+TSDBs (e.g., InfluxDB, VictoriaMetrics, Prometheus’ built-in storage) specialize in time-stamped data. Unlike relational databases, TSDBs optimize for:  
+- High write volumes (metrics flow in continuously).  
+- Efficient time-range queries (e.g., “last 24 hours of CPU usage”).  
+
+
+### 5. Alerting: Deduplication & Closure  
+- **Alert Deduplication**: Reduce “alert storms” (e.g., 100 servers offline → 1 aggregated alert). Use time, policy, or target dimensions.  
+- **Alert Closure**: Ensure alerts resolve when issues fix. Implement escalation (unacknowledged alerts notify more teams) and on-call ownership.  
+
+
+## Part 2: MySQL Monitoring with the Four Golden Signals  
+Google’s *Four Golden Signals* (latency, traffic, errors, saturation) provide a framework to prioritize metrics. Let’s apply them to MySQL.  
+
+
+### 1. Latency: How Fast Are Queries?  
+Latency measures how long MySQL takes to process requests. Track it via:  
+- **Client-side instrumentation**: Embed code in apps to time query durations (e.g., track `SELECT`/`UPDATE` latency).  
+- **Slow Queries**: Use `SHOW GLOBAL STATUS LIKE 'Slow_queries'` (counter for queries exceeding `long_query_time` (default 10s)).  
+- **Performance/Sys Schema**:  
+  - `performance_schema.events_statements_summary_by_digest` (aggregates query latency, errors, and row counts).  
+  - `sys.statements_with_runtimes_in_95th_percentile` (finds slow queries in the 95th percentile).  
+
+
+### 2. Traffic: How Much Work Is MySQL Doing?  
+Track query volume and command types:  
+- **Command Counts**: `Com_insert`, `Com_update`, `Com_delete`, `Com_select` (counters for write/read operations).  
+- **Throughput**:  
+  - `Questions`: Total client requests (excludes internal MySQL commands).  
+  - `Queries`: Total requests (includes internal commands like stored procedures).  
+
+
+### 3. Errors: Where Are Failures Happening?  
+Monitor connection/query failures:  
+- **Client-side tracking**: Catch network/DNS/load balancer issues by timing out failed requests.  
+- **Server-side metrics**:  
+  - `Aborted_connects`: Total failed connections (any reason).  
+  - `Connection_errors_max_connections`: Failures due to exceeding `max_connections` (default 151—tune with `SET GLOBAL max_connections = 2048`).  
+
+
+### 4. Saturation: How “Full” Are Resources?  
+Track resource utilization:  
+- **Connection Utilization**: `Threads_connected / max_connections` (percent of used connections).  
+- **InnoDB Buffer Pool**:  
+  - `Innodb_buffer_pool_pages_total` / `Innodb_buffer_pool_pages_free` (memory usage).  
+  - `Innodb_buffer_pool_reads / Innodb_buffer_pool_read_requests` (cache hit ratio—low ratios mean slow disk reads).  
+
+
+### Data Collection with Categraf  
+Categraf (an open-source collector) simplifies MySQL metric gathering. Configure `mysql.toml`:  
+
+```toml
+[[instances]]
+address = "127.0.0.1:3306"
+username = "monitoring_user"
+password = "secure_pass"
+
+extra_status_metrics = true   # Enable global status metrics
+extra_innodb_metrics = true   # Enable InnoDB metrics
+gather_slave_status = true    # For replication
+```  
+
+#### Deployment Models:  
+- **Centralized Probing**: One Categraf instance polls all MySQL servers (good for small fleets or managed services like RDS).  
+- **Distributed Local Collection**: Deploy Categraf on each MySQL host (automate via DBA tools for scalability).  
+
+
+### Bonus: Business Metrics  
+Use custom SQL in Categraf to track business-specific data (e.g., user count):  
+
+```toml
+[[instances.queries]]
+measurement = "user_metrics"
+metric_fields = ["total_users"]
+label_fields = ["service"]
+request = '''
+SELECT 'auth-service' AS service, COUNT(*) AS total_users FROM users;
+'''
+```  
+
+
+## Part 3: Redis Monitoring with the Four Golden Signals  
+Redis powers caching and real-time workloads—monitoring ensures low latency and high throughput.  
+
+
+### 1. Latency: How Fast Is Redis?  
+Track command/network latency:  
+- **Client-side timing**: Embed code to time Redis commands (e.g., `GET`/`SET` durations).  
+- **`redis-cli --latency`**: Probe latency via `PING` (Redis’ single-threaded model means `PING` reflects real workloads).  
+- **Slow Log**: Configure `slowlog-log-slower-than` (e.g., 5ms) and use `SLOWLOG get` to view slow commands.  
+
+
+### 2. Traffic: How Much Work Is Redis Doing?  
+Monitor operations and cache efficiency:  
+- **Throughput**: `instantaneous_ops_per_sec` (commands per second), `instantaneous_input_kbps`/`instantaneous_output_kbps` (network traffic).  
+- **Cache Hit Rate**: `keyspace_hits / (keyspace_hits + keyspace_misses)` (low rates mean cache misses → slower backend calls).  
+
+
+### 3. Errors: Where Are Failures Happening?  
+Catch connection/configuration issues:  
+- **Client-side tracking**: Log failed `redis-cli` or SDK operations.  
+- **Connection Limits**: `rejected_connections` (when `maxclients` is exceeded).  
+
+
+### 4. Saturation: How “Full” Are Resources?  
+Monitor memory and eviction:  
+- **Memory Metrics**:  
+  - `used_memory` (Redis’ view), `used_memory_rss` (OS’ view), `mem_fragmentation_ratio` (RSS / used_memory—high ratios may require defragmentation or restarts).  
+- **Eviction**: `evicted_keys` (when `maxmemory` is hit—tune `maxmemory-policy` (e.g., `volatile-lru` for LRU eviction of expired keys)).  
+
+
+### Data Collection with Categraf  
+Configure `redis.toml` to collect metrics:  
+
+```toml
+[[instances]]
+address = "127.0.0.1:6379"
+password = "secure_pass"  # Omit if no auth
+
+# Optional: Custom commands (e.g., track business-specific keys)
+commands = [
+  {command = ["GET", "user:123"], metric = "user_123_value"}
+]
+```  
+
+
+## Part 4: Visualizing Concepts with Mermaid  
+Let’s summarize key concepts and workflows with diagrams.  
+
+
+### Monitoring Core Concepts (Mind Map)  
+```mermaid
+mindmap
+  root(Monitoring Core Concepts)
+    1. Monitoring Definition
+      Data Collection + Visualization
+      Full System (Including Alerting)
+    2. Metric Identification
+      Global String (Graphite)
+      Label Sets (Prometheus, OpenTSDB)
+      InfluxDB Format
+    3. Metric Types (Prometheus)
+      Gauge (Current Value)
+      Counter (Monotonic Increase)
+      Histogram (Distribution)
+      Summary (Client-Side Quantiles)
+    4. Time Series Databases
+      InfluxDB, VictoriaMetrics, Prometheus
+    5. Alerting
+      Deduplication (Aggregate Alerts)
+      Closure (Issue Resolution Tracking)
+```  
+
+
+### MySQL Monitoring Workflow (Four Golden Signals)  
+```mermaid
+flowchart LR
+    A[MySQL Monitoring] --> B[Latency&lt;br /&gt;Client Instrumentation, Slow Queries, Performance Schema]
+    A --> C[Traffic&lt;br /&gt;Com_*, Questions, Queries]
+    A --> D[Errors&lt;br /&gt;Client Tracking, Aborted_connects, Connection_errors_max_connections]
+    A --> E[Saturation&lt;br /&gt;Connection Utilization, InnoDB Buffer Pool]
+```  
+
+
+### Redis Monitoring Workflow (Four Golden Signals)  
+```mermaid
+flowchart LR
+    F[Redis Monitoring] --> G[Latency&lt;br /&gt;Client Timing, redis-cli --latency, Slow Log]
+    F --> H[Traffic&lt;br /&gt;Ops/sec, Input/Output Kbps, Cache Hit Rate]
+    F --> I[Errors&lt;br /&gt;Client Tracking, Rejected Connections]
+    F --> J[Saturation&lt;br /&gt;Memory Metrics, Evicted Keys]
+```  
+
+
+## Conclusion  
+Effective database monitoring requires:  
+1. Understanding **core concepts** (metrics, TSDBs, alerting).  
+2. Applying **structured frameworks** like Google’s Four Golden Signals to prioritize what to monitor.  
+3. Using tools like **Categraf, Prometheus, and InfluxDB** to collect, store, and visualize metrics.  
+
+By mastering these fundamentals for MySQL and Redis, you’ll proactively detect issues, optimize performance, and ensure reliability. Extend these patterns to other databases (PostgreSQL, MongoDB) to build a robust observability pipeline!  
+
+
+*Stay tuned for more deep dives into monitoring distributed systems and cloud-native architectures!*

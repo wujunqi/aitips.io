@@ -20,7 +20,7 @@ export function MobileNav() {
       if (status) {
         enableBodyScroll(navRef.current)
       } else {
-        // 防止滚动
+        // Prevent scrolling
         disableBodyScroll(navRef.current)
       }
       return !status

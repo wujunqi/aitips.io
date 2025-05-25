@@ -1,0 +1,192 @@
+---
+title: "Optimizing System Performance: Bottleneck Detection, Distributed Design, and TLS Tuning"
+date: "2025-05-25"
+tags: ["performance", "distributed-systems", "profiling", "TLS", "flame-graphs"]
+series: "System performance tuning must be known"
+categories: "backend"
+summary: "Learn how to identify performance bottlenecks using flame graphs and full-link tracing, design high-performance distributed systems with CAP/BASE tradeoffs, and optimize TLS for speed and security."
+images:
+  [
+    '/static/images/banners/24.jpeg',
+  ]
+authors: ['default']
+---
+
+Performance optimization is a critical challenge in modern software engineering, especially as systems scale across distributed environments and handle sensitive data over networks. This guide explores three key layers of optimization: **identifying bottlenecks** in single processes and distributed systems, **designing distributed architectures** to balance consistency and performance, and **tuning TLS protocols** for speed and security. By mastering these techniques, developers can build efficient, scalable, and secure systems.  
+
+
+### Part 1: Identifying Performance Bottlenecks  
+Before optimizing, you must first identify where bottlenecks exist. We’ll cover two essential techniques: flame graphs for single-process analysis and full-link tracing for distributed systems.  
+
+
+#### 1.1 Profiling Single-Process Bottlenecks with Flame Graphs  
+For a single process, the most direct way to find bottlenecks is to identify the most frequently called or slowest functions. **Flame graphs** (created by Brendan Gregg) provide a visual, non-intrusive way to do this.  
+
+Flame graphs use an SVG format where:  
+- The **X-axis** represents function call frequency (approximating execution time).  
+- The **Y-axis** shows the call stack (from top-level functions to nested calls).  
+
+There are two types:  
+- **On-CPU Flame Graphs**: Highlight functions consuming the most CPU time.  
+- **Off-CPU Flame Graphs**: Identify functions causing process sleep (e.g., I/O waits).  
+
+
+##### Generating Flame Graphs (Linux Example)  
+1. Install `perf` (Linux’s performance analysis tool) and the FlameGraph toolkit:  
+   ```bash
+   sudo yum install perf  # Use `apt-get` for Debian-based systems
+   git clone --depth 1 https://github.com/brendangregg/FlameGraph.git
+   ```  
+
+2. Sample function calls for a running process (replace `<PID>` with the process ID):  
+   ```bash
+   perf record -F 99 -p <PID> -g --call-graph dwarf
+   ```  
+
+3. Convert raw sampling data to a human-readable format:  
+   ```bash
+   perf script > out.perf
+   ```  
+
+4. Collapse call stacks into FlameGraph’s input format:  
+   ```bash
+   FlameGraph/stackcollapse-perf.pl out.perf > out.folded
+   ```  
+
+5. Generate the interactive SVG flame graph:  
+   ```bash
+   FlameGraph/flamegraph.pl out.folded > out.svg
+   ```  
+
+
+```mermaid
+flowchart LR
+    A[Install perf + FlameGraph] --> B[Sample Process with `perf record`]
+    B --> C[Convert to ASCII: `perf script`]
+    C --> D[Collapse Stacks: `stackcollapse-perf.pl`]
+    D --> E[Generate SVG: `flamegraph.pl`]
+```  
+
+
+#### 1.2 Full-Link Tracing for Distributed Systems  
+In distributed systems, bottlenecks span multiple services. **Full-link tracing** tracks requests across services using a unique `request ID`, enabling you to:  
+- Aggregate latency, throughput, and error data across components.  
+- Automate scaling (e.g., expand bottleneck services, shrink underutilized ones).  
+
+
+Key components of a full-link monitoring system:  
+1. **Structured Logging**: Extract metrics (latency, error codes) from unstructured logs using regex.  
+2. **Scalable Storage**: Use columnar databases (e.g., HBase) to store massive log data.  
+3. **Offline Analysis**: Use MapReduce (e.g., Hadoop) to aggregate historical data.  
+4. **Real-Time Analysis**: Use stream processing (e.g., Flink) for live bottleneck detection.  
+
+
+```mermaid
+flowchart TB
+    A[User Request] --> B[Service 1]
+    B --> C[Service 2]
+    C --> D[Service 3]
+    A --> E[Request ID]
+    B --> E
+    C --> E
+    D --> E
+    E --> F[Central Log Aggregator]
+    F --> G[Structured Log Processing]
+    G --> H[Offline Analysis (Hadoop)]
+    G --> I[Real-Time Analysis (Flink)]
+```  
+
+
+### Part 2: Distributed System Design for Performance  
+Distributed systems face tradeoffs between consistency, availability, and partition tolerance (CAP theorem). We optimize by balancing these tradeoffs and using caching/replication.  
+
+
+#### 2.1 CAP Theorem and Consistency-Performance Tradeoffs  
+The CAP theorem states a distributed system can choose at most two of:  
+- **Consistency** (all nodes see the same data).  
+- **Availability** (every request gets a response).  
+- **Partition tolerance** (system survives network splits).  
+
+For performance, we often sacrifice *strong consistency* for *availability* (via the **BASE theory**):  
+- *Basically Available*: Ensure core services work during partitions.  
+- *Soft State*: Allow temporary data inconsistency.  
+- *Eventually Consistent*: Data syncs over time (e.g., Cassandra).  
+
+
+```mermaid
+flowchart LR
+    A[Normal State: Consistent] -->|Network Partition| B[High Availability (Inconsistent)]
+    A -->|Network Partition| C[Strong Consistency (Low Availability)]
+    B --> D[Eventually Consistent (BASE)]
+```  
+
+
+#### 2.2 Vertical Scaling with Caching  
+Caching reduces latency by storing frequently accessed data closer to clients. Two common cache update strategies:  
+- **Write-Through**: Update the cache *after* writing to the source (strong consistency, higher latency).  
+- **Write-Back**: Update the cache *before* writing to the source (weaker consistency, lower latency, e.g., Linux disk cache).  
+
+Example: HTTP caches (browser or proxy) use write-through with `Cache-Control` headers, allowing temporary inconsistency for speed.  
+
+
+#### 2.3 Horizontal Scaling with Replicas  
+Replicas increase concurrency by running multiple instances of a service. Data sync between replicas uses:  
+- **Synchronous Replication**: Wait for all replicas to update (strong consistency, slow).  
+- **Asynchronous Replication**: Update replicas *after* processing the request (eventual consistency, fast, e.g., MySQL async replication).  
+
+For large-scale sync (e.g., after outages), use **snapshots + operation logs**:  
+1. Restore replicas from a snapshot (state at time `T0`).  
+2. Apply logs of changes between `T0` and the current time.  
+
+
+```mermaid
+flowchart TB
+    A[Write Request] --> B{Sync Type?}
+    B -->|Synchronous| C[Wait for All Replicas]
+    B -->|Asynchronous| D[Process Request, Then Sync Replicas]
+    E[Outage Recovery] --> F[Restore Snapshot (T0)]
+    F --> G[Apply Operation Logs (T0→Now)]
+```  
+
+
+### Part 3: TLS Protocol Optimization  
+TLS secures data but can introduce latency. Optimize by choosing efficient ciphers, key negotiation, and protocol versions.  
+
+
+#### 3.1 Speeding Up Symmetric Encryption  
+Symmetric ciphers (e.g., AES) encrypt application data. Optimize with:  
+- **AES-GCM**: Parallelizable (uses multi-core CPUs) and secure.  
+- **AES-NI**: Intel’s hardware acceleration for AES (check support with `grep aes /proc/crypto`).  
+- **ChaCha20**: Faster on CPUs without AES-NI (uses ARX operations).  
+
+Example Nginx config for cipher priority:  
+```nginx
+# Prioritize fast, secure ciphers and ECDH curves
+ssl_ciphers 'EECDH+ECDSA+AES128+SHA:RSA+AES128+SHA';  
+ssl_ecdh_curve X25519:secp384r1;  # X25519 is the fastest ECDH curve
+```  
+
+
+#### 3.2 Efficient Key Negotiation  
+Key negotiation (during TLS handshake) must be fast and secure:  
+- **ECDH (Elliptic Curve Diffie-Hellman)**: Faster than classic DH, with X25519 as the fastest curve.  
+- **Session Reuse**: Reuse keys via `Connection: keep-alive` (long connections) or `session tickets` (cluster-wide key caching).  
+
+Avoid RSA for key negotiation (lacks forward secrecy—past traffic is compromised if keys leak).  
+
+
+#### 3.3 Upgrading to TLS 1.3  
+TLS 1.3 reduces handshake latency from 2 RTTs to 1 RTT by:  
+- Merging hello messages and key exchange.  
+- Dropping insecure ciphers (prevents downgrade attacks).  
+
+Test TLS 1.3 support with [SSL Labs](https://www.ssllabs.com/ssltest/). Upgrade Nginx/Apache to enable it for faster, more secure connections.  
+
+
+### Conclusion  
+Performance optimization requires a layered approach:  
+1. **Bottleneck Detection**: Use flame graphs (single process) and full-link tracing (distributed systems).  
+2. **Distributed Design**: Trade consistency for performance with CAP/BASE, caching, and replication.  
+3. **Protocol Tuning**: Optimize TLS with modern ciphers, ECDH, and TLS 1.3.  
+
+By combining these techniques, you can build systems that scale, perform, and secure user data effectively. Stay updated on new algorithms (e.g., post-quantum cryptography) to future-proof your infrastructure.

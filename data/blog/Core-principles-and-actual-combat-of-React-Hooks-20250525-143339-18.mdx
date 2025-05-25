@@ -1,0 +1,422 @@
+---
+title: 'Mastering React Hooks: Built-in Hooks, Modal Management, and Unit Testing'
+date: '2024-09-30'
+tags: ['React', 'Hooks', 'State Management', 'Unit Testing']
+series: 'Core Principles of React Hooks'
+categories: 'frontend'
+summary: 'Dive into essential React Hooks (useCallback, useMemo, useRef, useContext), build a global modal system, and learn to test custom Hooks with Jest and React Testing Library.'
+images:
+  [
+    '/static/images/banners/60.jpeg',
+  ]
+authors: ['default']
+---
+
+React Hooks revolutionized how we build function components by enabling state management, side effects, and reusable logic in a declarative way. In this guide, we’ll explore four critical built-in Hooks, a scalable approach to modal management, and best practices for testing Hooks—all tailored for production-ready React applications.  
+
+
+## Part 1: Essential Built-in React Hooks  
+React’s built-in Hooks solve specific challenges in function components. Let’s break down four must-know Hooks:  
+
+
+### 1. `useCallback`: Optimize Callback Re-renders  
+Function components re-run on every state change, which means **event handlers defined inside the component are recreated on each render**. This triggers unnecessary re-renders in child components that receive these handlers as props.  
+
+#### Problem Example  
+Without optimization, a new `handleIncrement` function is created on every render:  
+```jsx
+function Counter() {
+  const [count, setCount] = useState(0);
+  // New function created on every render
+  const handleIncrement = () => setCount(count + 1);  
+
+  return &lt;button onClick={handleIncrement}&gt;+</button>;
+}
+```  
+
+#### Solution with `useCallback`  
+`useCallback` caches the callback function and only recreates it when dependencies change. This prevents unnecessary re-renders in child components:  
+```jsx
+import { useState, useCallback } from 'react';  
+
+function Counter() {
+  const [count, setCount] = useState(0);
+  // Cache the callback; only recreated when `count` changes
+  const handleIncrement = useCallback(
+    () => setCount(prevCount => prevCount + 1),
+    [count] // Dependency array
+  );  
+
+  return <button onClick={handleIncrement}>+</button>;
+}
+```  
+
+
+### 2. `useMemo`: Cache Expensive Computations  
+`useMemo` caches the **result of a computation** (not the function itself, like `useCallback`). It re-runs the computation only when dependencies change, optimizing performance for heavy operations or preventing child component re-renders.  
+
+#### Problem Example  
+In a user search feature, filtering users runs on *every render* (even if data/query doesn’t change):  
+```jsx
+function SearchUserList() {
+  const [users, setUsers] = useState(null);
+  const [searchKey, setSearchKey] = useState('');  
+
+  // Fetch users on mount
+  useEffect(() => {
+    fetch('https://reqres.in/api/users/')
+      .then(res => res.json())
+      .then(data => setUsers(data));
+  }, []);  
+
+  // Filter runs on every render (inefficient)
+  let usersToShow = users?.data.filter(user => 
+    user.first_name.includes(searchKey)
+  );  
+
+  // ... render UI
+}
+```  
+
+#### Solution with `useMemo`  
+Cache the filtered result so it only re-runs when `users` or `searchKey` change:  
+```jsx
+import { useMemo } from 'react';  
+
+// Inside SearchUserList...
+const usersToShow = useMemo(() => {
+  if (!users) return null;
+  return users.data.filter(user => 
+    user.first_name.includes(searchKey)
+  );
+}, [users, searchKey]); // Recompute only if dependencies change
+```  
+
+
+### 3. `useRef`: Persist Data Across Renders  
+Function components lack class instance properties, so `useRef` provides a way to:  
+- Store data that persists across renders (without triggering re-renders).  
+- Access DOM elements directly.  
+
+#### Example 1: Persist a Timer ID  
+Use `useRef` to store a `setInterval` timer ID (critical for pausing/resuming):  
+```jsx
+import { useState, useCallback, useRef } from 'react';  
+
+function Timer() {
+  const [time, setTime] = useState(0);
+  const timerRef = useRef(null); // Persists across renders  
+
+  const handleStart = useCallback(() => {
+    timerRef.current = window.setInterval(() => {
+      setTime(prevTime => prevTime + 1);
+    }, 100);
+  }, []);  
+
+  const handlePause = useCallback(() => {
+    window.clearInterval(timerRef.current);
+    timerRef.current = null;
+  }, []);  
+
+  return (
+    &lt;div&gt;
+      {time / 10} seconds.  
+      <button onClick={handleStart}>Start</button>
+      <button onClick={handlePause}>Pause</button>
+    </div>
+  );
+}
+```  
+
+#### Example 2: Access DOM Elements  
+Use `useRef` with the `ref` prop to focus an input:  
+```jsx
+function TextInputWithFocusButton() {
+  const inputRef = useRef(null);  
+
+  const focusInput = () => {
+    inputRef.current.focus(); // Access the DOM node
+  };  
+
+  return (
+    <>
+      <input ref={inputRef} type="text" />
+      <button onClick={focusInput}>Focus Input</button>
+    </>
+  );
+}
+```  
+
+
+### 4. `useContext`: Share Global State  
+Props drilling (passing state through multiple component layers) becomes cumbersome. `useContext` lets you share state across components without prop chains.  
+
+#### Step 1: Create a Context  
+```jsx
+const ThemeContext = React.createContext({
+  foreground: '#000',
+  background: '#fff'
+});
+```  
+
+#### Step 2: Provide Context  
+Wrap components in a `Provider` to make the context available:  
+```jsx
+function App() {
+  const [theme, setTheme] = useState('light');
+  const toggleTheme = useCallback(() => {
+    setTheme(prev => prev === 'light' ? 'dark' : 'light');
+  }, []);  
+
+  return (
+    <ThemeContext.Provider value={themes[theme]}>
+      <button onClick={toggleTheme}>Toggle Theme</button>
+      <Toolbar />
+    </ThemeContext.Provider>
+  );
+}
+```  
+
+#### Step 3: Consume Context  
+Use `useContext` in any child component to access the theme:  
+```jsx
+function ThemedButton() {
+  const theme = useContext(ThemeContext);  
+  return (
+    <button style={{
+      background: theme.background,
+      color: theme.foreground
+    }}>
+      Styled by Context
+    </button>
+  );
+}
+```  
+
+
+## Part 2: Scalable Modal Management with Global State  
+Modals often require shared state across components, leading to prop drilling or bloated parent components. Let’s build a **global modal system** inspired by routing principles.  
+
+
+### The Problem with Traditional Modals  
+In a typical setup, a modal’s state (`visible`, `data`) is managed in a parent component, forcing child components to trigger modals via callbacks:  
+```jsx
+// Bloated parent component
+function MainLayout() {
+  const [modalVisible, setModalVisible] = useState(false);
+  const [user, setUser] = useState(null);  
+
+  return (
+    &lt;div&gt;
+      <Sider onNewUser={() => setModalVisible(true)} />
+      <UserList onEditUser={user => setModalVisible(true)} />
+      <UserModal visible={modalVisible} user={user} />
+    </div>
+  );
+}
+```  
+This couples layout logic with modal logic and scales poorly.  
+
+
+### Solution: Global Modal Management  
+Treat modals like “pages with URLs”—each modal has a unique ID, and we manage them with global state (e.g., Redux). Here’s how to build `NiceModal`:  
+
+
+#### 1. Define a Redux Reducer for Modals  
+Track modal visibility, data, and animation state:  
+```jsx
+const modalReducer = (state = { hiding: {} }, action) => {
+  switch (action.type) {
+    case 'nice-modal/show': {
+      const { modalId, args } = action.payload;
+      return {
+        ...state,
+        [modalId]: args || true,
+        hiding: { ...state.hiding, [modalId]: false },
+      };
+    }
+    case 'nice-modal/hide': {
+      const { modalId, force } = action.payload;
+      return force 
+        ? { ...state, [modalId]: false, hiding: { [modalId]: false } }
+        : { ...state, hiding: { [modalId]: true } };
+    }
+    default: return state;
+  }
+};
+```  
+
+
+#### 2. Create a Custom Hook: `useNiceModal`  
+Encapsulate Redux actions to show/hide modals:  
+```jsx
+export const useNiceModal = (modalId) => {
+  const dispatch = useDispatch();
+  const show = useCallback((args) => {
+    dispatch({ type: 'nice-modal/show', payload: { modalId, args } });
+  }, [dispatch, modalId]);  
+
+  const hide = useCallback((force) => {
+    dispatch({ type: 'nice-modal/hide', payload: { modalId, force } });
+  }, [dispatch, modalId]);  
+
+  const args = useSelector((state) => state[modalId]);
+  const hiding = useSelector((state) => state.hiding[modalId]);  
+
+  return { args, hiding, visible: !!args, show, hide };
+};
+```  
+
+
+#### 3. Build a Reusable `NiceModal` Component  
+Wrap UI library modals (e.g., Ant Design) with animation and closure logic:  
+```jsx
+function NiceModal({ id, children, ...props }) {
+  const modal = useNiceModal(id);  
+  return (
+    <Modal
+      visible={!modal.hiding}
+      onCancel={() => modal.hide()}
+      onOk={() => modal.hide()}
+      afterClose={() => modal.hide(true)}
+      {...props}
+    >
+      {children}
+    </Modal>
+  );
+}
+```  
+
+
+#### 4. Create Modals with `createNiceModal`  
+Generate modal components tied to a unique ID:  
+```jsx
+export const createNiceModal = (modalId, Component) => {
+  return (props) => {
+    const { visible, args } = useNiceModal(modalId);
+    if (!visible) return null;
+    return <Component {...args} {...props} />;
+  };
+};
+```  
+
+
+#### 5. Handle Modal Return Values with Promises  
+Modals often need to return data (e.g., form submissions). Extend `useNiceModal` to support Promises:  
+```jsx
+const modalCallbacks = {};  
+
+export const useNiceModal = (modalId) => {
+  // ... existing logic ...
+  const show = useCallback((args) => {
+    return new Promise((resolve) => {
+      modalCallbacks[modalId] = resolve;
+      dispatch(showModal(modalId, args));
+    });
+  }, [dispatch, modalId]);  
+
+  const resolve = useCallback((result) => {
+    if (modalCallbacks[modalId]) {
+      modalCallbacks[modalId](result);
+      delete modalCallbacks[modalId];
+    }
+  }, [modalId]);  
+
+  return { ..., resolve };
+};
+```  
+
+
+## Part 3: Unit Testing React Hooks  
+Testing ensures Hooks work as expected, even as your app evolves. We’ll use **Jest** (JavaScript test runner) and **React Testing Library** (UI testing utilities).  
+
+
+### Why Test Hooks?  
+- Catch regressions when refactoring.  
+- Ensure custom Hooks handle edge cases (e.g., empty states, async actions).  
+- Validate Hook behavior without manual testing.  
+
+
+### Toolchain: Jest + React Testing Library  
+1. **Jest**: Runs tests, provides assertions (`expect`), and mocks.  
+2. **React Testing Library**: Renders components in memory, simulates user events, and queries the DOM.  
+
+
+### Testing Built-in Hooks (Example: `useCounter`)  
+Consider a custom `useCounter` Hook:  
+```jsx
+import { useState, useCallback } from 'react';  
+
+export default function useCounter() {
+  const [count, setCount] = useState(0);
+  const increment = useCallback(() => setCount(prev => prev + 1), []);
+  const decrement = useCallback(() => setCount(prev => prev - 1), []);  
+
+  return { count, increment, decrement };
+}
+```  
+
+
+#### Test 1: Render Hook via a Wrapper Component  
+Test `useCounter` by rendering a component that uses it:  
+```jsx
+import { render, fireEvent, screen } from '@testing-library/react';
+import useCounter from './useCounter';  
+
+test('useCounter increments and decrements', () => {
+  const Wrapper = () => {
+    const { count, increment, decrement } = useCounter();  
+    return (
+      &lt;&gt;
+        <button onClick={decrement}>-</button>
+        <span>{count}</span>
+        <button onClick={increment}>+</button>
+      </>
+    );
+  };  
+
+  render(<Wrapper />);  
+
+  fireEvent.click(screen.getByText('+'));
+  expect(screen.getByText('1')).toBeInTheDocument();  
+
+  fireEvent.click(screen.getByText('-'));
+  expect(screen.getByText('0')).toBeInTheDocument();
+});
+```  
+
+
+#### Test 2: Direct Hook Testing with `@testing-library/react-hooks`  
+Use `renderHook` to test the Hook directly (no UI):  
+```jsx
+import { renderHook, act } from '@testing-library/react-hooks';
+import useCounter from './useCounter';  
+
+test('useCounter API works', () => {
+  const { result } = renderHook(() => useCounter());  
+
+  act(() => {
+    result.current.increment();
+  });  
+  expect(result.current.count).toBe(1);  
+
+  act(() => {
+    result.current.decrement();
+  });  
+  expect(result.current.count).toBe(0);
+});
+```  
+
+
+## Final Thoughts  
+React Hooks empower you to write clean, reusable code—but mastering them requires understanding their specific use cases. By leveraging `useCallback`/`useMemo` for performance, `useRef` for persistent data, `useContext` for global state, building scalable modal systems, and testing rigorously, you’ll create robust React applications.  
+
+For deeper dives, explore the [React Hooks API Reference](https://react.dev/reference/react) and official docs for testing libraries. Stay tuned for more advanced Hook patterns!  
+
+
+### Key Takeaways  
+- **Built-in Hooks**: Solve function component challenges (re-renders, shared data, global state).  
+- **Modal Management**: Treat modals as global “routes” for scalability.  
+- **Testing**: Use Jest + React Testing Library to validate Hook behavior and prevent regressions.  
+
+Start applying these patterns in your projects to build maintainable, performant React apps!

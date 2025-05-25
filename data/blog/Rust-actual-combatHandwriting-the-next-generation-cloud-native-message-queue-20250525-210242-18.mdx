@@ -1,0 +1,393 @@
+---
+title: "Building a Distributed Metadata Store: From Single-Node RocksDB to Raft-Powered Clusters with Rust"
+date: "2024-09-30"
+tags: ["Rust", "RocksDB", "Raft", "Distributed Systems", "Metadata Storage"]
+series: "Rust in Distributed Systems: Building Cloud-Native Infrastructure"
+categories: "backend"
+summary: "Learn how to build a distributed metadata storage service using Rust, leveraging RocksDB for single-node persistence and the Raft consensus protocol for fault tolerance. This guide covers storage layer design, Raft integration, and state machine implementation."
+images:
+  [
+    '/static/images/banners/37.jpeg',
+  ]
+authors: ['default']
+---
+
+Metadata storage is a critical component in distributed systems, powering service discovery, configuration management, and state synchronization. In this guide, we’ll walk through building a robust metadata store using Rust, leveraging RocksDB for single-node persistence and the Raft consensus protocol for fault-tolerant distributed operation. We’ll start with a single-node storage layer, then evolve it into a distributed cluster—explaining technical tradeoffs and implementation details along the way.
+
+
+## Single-Node Storage Layer with RocksDB  
+When designing a metadata store, the storage layer’s reliability, performance, and maintainability are paramount. Let’s evaluate three common approaches:  
+
+1. **Build from Scratch**: Intuitive but risky—building a production-grade storage engine requires handling hardware failures, performance optimization, and edge cases. Not recommended for time-constrained projects.  
+2. **Use Distributed Storage (e.g., etcd/ZooKeeper)**: Reliable but introduces external dependencies, complicating architecture and increasing operational overhead. Our goal is *high cohesion and minimal external dependencies*, so this isn’t ideal.  
+3. **Embed a Battle-Tested KV Store (e.g., RocksDB/LevelDB)**: Leverage mature, performant embedded engines. RocksDB, built by Facebook, is optimized for speed and durability (used in TiKV, CockroachDB, etc.). It’s an embedded library (not a separate service), sharing memory with the main process—reducing latency and complexity.  
+
+For our use case, RocksDB strikes the perfect balance: low development cost, proven performance, and local file-based storage (no external services).  
+
+
+### RocksDB Basics  
+RocksDB is an embedded key-value store optimized for fast writes and reads, built on the **Log-Structured Merge-Tree (LSM-Tree)** data structure. Key features for our use case:  
+- `Put/Get/Delete/Merge`: Standard KV operations.  
+- `ColumnFamilies`: Logical key grouping (like databases in MySQL, organizing keys into "namespaces").  
+- Local disk storage: Data persists in files (`.sst`, `.log`) on the local filesystem.  
+
+
+### Using RocksDB in Rust  
+Rust’s `rocksdb` crate integrates RocksDB with idiomatic Rust APIs. Let’s break down core operations:  
+
+
+#### 1. Configure RocksDB  
+Fine-tuning RocksDB requires understanding LSM-Tree mechanics. Here’s a sample configuration for point lookups and write-heavy workloads:  
+
+```rust
+fn open_db_opts(config: &PlacementCenterConfig) -> Options {
+    let mut opts = Options::default();
+    opts.create_if_missing(true);          // Create DB dir if not exists
+    opts.create_missing_column_families(true); // Auto-create column families
+    opts.set_max_open_files(1000);         // Limit open file descriptors
+    opts.set_use_fsync(false);             // Trade durability for speed (tune for your use case)
+    opts.set_bytes_per_sync(8_388_608);    // 8MB sync interval
+    opts.optimize_for_point_lookup(1024);  // Prioritize single-key read performance
+    opts.set_table_cache_num_shard_bits(6);
+    opts.set_max_write_buffer_number(32);  // Max in-memory write buffers
+    opts.set_write_buffer_size(536_870_912); // 512MB per write buffer
+    opts.set_target_file_size_base(1_073_741_824); // 1GB target SST file size
+    opts.set_min_write_buffer_number_to_merge(4);
+    opts.set_level_zero_stop_writes_trigger(2000);
+    opts.set_level_zero_slowdown_writes_trigger(0);
+    opts.set_compaction_style(DBCompactionStyle::Universal); // Adaptive compaction
+    opts.set_disable_auto_compactions(true); // Manual compaction control
+    let prefix_transform = SliceTransform::create_fixed_prefix(10);
+    opts.set_prefix_extractor(prefix_transform); // Optimize prefix scans
+    opts.set_memtable_prefix_bloom_ratio(0.2);
+    opts
+}
+```  
+*Key configs*: `optimize_for_point_lookup` prioritizes read performance; `write_buffer_size` controls in-memory write buffer size; `compaction_style` manages how data is organized on disk.  
+
+
+#### 2. Initialize the RocksDB Instance  
+Ensure only one instance accesses the database directory (use `Arc` for thread-safe sharing):  
+
+```rust
+let opts = Self::open_db_opts(config);
+let db_path = format!("{}/_storage_rocksdb", config.data_path);
+
+// Initialize DB if directory doesn't exist
+if !Path::new(&db_path).exists() {
+    DB::open(&opts, &db_path).unwrap();
+}
+
+// Open column families
+let cf_list = DB::list_cf(&opts, &db_path).unwrap();
+let instance = DB::open_cf(&opts, &db_path, &cf_list).unwrap();
+
+// Share across threads with Arc
+let rocksdb_engine = Arc::new(RocksDBEngine::new(instance));
+```  
+
+
+#### 3. KV Operations: Write, Read, Delete  
+Leverage `serde_json` for serialization/deserialization. Example write operation with column families:  
+
+```rust
+pub fn write<T: Serialize + std::fmt::Debug>(
+    &self,
+    cf: &ColumnFamily,
+    key: &str,
+    value: &T,
+) -> Result<(), String> {
+    serde_json::to_string(value)
+        .map_err(|e| format!("Serialization failed: {:?}", e))
+        .and_then(|serialized| {
+            self.db
+                .put_cf(cf, key, serialized.into_bytes())
+                .map_err(|e| format!("Write to ColumnFamily failed: {:?}", e))
+        })
+}
+```  
+
+Reading data involves deserialization:  
+
+```rust
+pub fn read<T: serde::de::DeserializeOwned>(
+    &self,
+    cf: &ColumnFamily,
+    key: &str,
+) -> Result<Option<T>, String> {
+    self.db.get_cf(cf, key).and_then(|opt| {
+        opt.map(|bytes| {
+            String::from_utf8(bytes)
+                .and_then(|s| serde_json::from_str(&s))
+                .map_err(|e| format!("Deserialization failed: {:?}", e))
+        })
+        .transpose()
+    })
+}
+```  
+
+
+#### 4. Prefix Search for Efficient Indexing  
+RocksDB stores keys in sorted order, enabling efficient prefix-based scans. For example, to fetch all users in a cluster:  
+
+```rust
+pub fn read_prefix(
+    &self,
+    cf: &ColumnFamily,
+    prefix: &str,
+) -> Vec<HashMap<String, Vec<u8>>> {
+    let mut iter = self.db.raw_iterator_cf(cf);
+    iter.seek(prefix); // Find first key with matching prefix
+
+    let mut results = Vec::new();
+    while iter.valid() {
+        let key = iter.key().and_then(|k| String::from_utf8(k.to_vec()).ok());
+        let value = iter.value().map(|v| v.to_vec());
+
+        if let (Some(k), Some(v)) = (key, value) {
+            if k.starts_with(prefix) {
+                let mut entry = HashMap::new();
+                entry.insert(k, v);
+                results.push(entry);
+                iter.next();
+            } else {
+                break; // Exit when prefix no longer matches
+            }
+        } else {
+            break;
+        }
+    }
+    results
+}
+```  
+
+
+#### 5. Wrapping KV Data  
+To track metadata like timestamps, wrap values in a struct:  
+
+```rust
+#[derive(Serialize, Deserialize, Debug)]
+pub struct StorageDataWrap {
+    pub data: Vec<u8>,
+    pub create_time: u64,
+}
+
+impl StorageDataWrap {
+    pub fn new(data: Vec<u8>) -> Self {
+        Self {
+            data,
+            create_time: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        }
+    }
+}
+```  
+
+
+### Why This Works  
+By embedding RocksDB, we avoid the complexity of building a storage engine from scratch while maintaining control over data storage (no external services). Column families organize keys logically, and prefix scans enable efficient range queries—critical for metadata management.  
+
+
+## Scaling to Distributed: Raft Consensus Protocol  
+
+Single-node storage works, but failures risk data loss. To ensure *high availability*, we need a distributed system with data replication. The **Raft consensus protocol** simplifies building fault-tolerant clusters by orchestrating leader election, log replication, and failover.  
+
+
+### Why Raft?  
+When choosing a consensus protocol, consider:  
+1. **Business Fit**: Metadata stores need durability, not extreme throughput. Raft handles this well.  
+2. **Ecosystem Maturity**: Rust has production-ready Raft libraries (e.g., `raft-rs` from TiDB, used in TiKV).  
+3. **Implementation Overhead**: Raft is easier to implement than Paxos, with clear leader-follower dynamics.  
+
+We chose `raft-rs`—it implements the core Raft algorithm but requires us to build storage, networking, and state machine layers. This hands-on approach deepens understanding of Raft’s internals.  
+
+
+### Raft Architecture Overview  
+A Raft cluster relies on four components:  
+- **Consensus Module**: `raft-rs` handles leader election, log replication, and heartbeats.  
+- **Log Storage**: Persists Raft logs (sequence of commands) to disk (we use RocksDB).  
+- **State Machine**: Applies committed logs to the system state.  
+- **Transport Layer**: Enables node-to-node communication (we use gRPC).  
+
+
+### Implementing Raft Log Storage with RocksDB  
+Raft logs are stored as `Entry` objects, each with an index, term, and data. `raft-rs` defines a `Storage` trait to manage log persistence:  
+
+```rust
+pub trait Storage {
+    fn initial_state(&self) -> Result<RaftState>;
+    fn entries(&self, low: u64, high: u64, ..) -> Result<Vec<Entry>>;
+    fn term(&self, idx: u64) -> Result<u64>;
+    fn first_index(&self) -> Result<u64>;
+    fn last_index(&self) -> Result<u64>;
+    fn snapshot(&self, ..) -> Result<Snapshot>;
+}
+```  
+
+We implement `Storage` with `RaftRocksDBStorage`, using RocksDB to persist:  
+- `HardState`: Current term, voted leader, commit index.  
+- `ConfState`: Cluster configuration (voters, learners).  
+- `Entry`: Raft log entries.  
+
+
+#### Example: `entries` Method (Fetch Logs by Index Range)  
+```rust
+fn entries(
+    &self,
+    low: u64,
+    high: u64,
+    _: impl Into<Option<u64>>,
+    _: GetEntriesContext,
+) -> RaftResult<Vec<Entry>> {
+    let core = self.read_lock();
+    if low < core.first_index() {
+        return Err(Error::Store(StorageError::Compacted));
+    }
+    if high > core.last_index() + 1 {
+        panic!("Index out of bounds: last={}, high={}", core.last_index() + 1, high);
+    }
+    let mut entries = Vec::new();
+    for idx in low..=high {
+        if let Some(entry) = core.entry_by_idx(idx) {
+            entries.push(entry);
+        }
+    }
+    Ok(entries)
+}
+```  
+
+
+### Building the Raft State Machine  
+The state machine drives Raft node behavior: leader election, heartbeat sending, and log replication. It’s implemented as a Tokio task, continuously processing events.  
+
+
+#### 1. Initialize `RawNode` (raft-rs Core)  
+`RawNode` encapsulates Raft’s core logic. Initialize with configuration, storage, and logging:  
+
+```rust
+pub async fn new_node(&self) -> RawNode<RaftRocksDBStorage> {
+    let storage = RaftRocksDBStorage::new(self.raft_storage.clone());
+    let hs = storage.read_lock().hard_state();
+    let conf = self.build_config(hs.commit); // Sets node ID, election timeout, etc.
+    let mut cs = storage.read_lock().conf_state();
+    cs.voters = self.cluster.node_ids(); // Discover peers
+    storage.write_lock().save_conf_state(cs).unwrap();
+    RawNode::new(&conf, storage, &self.logger).unwrap()
+}
+```  
+
+
+#### 2. State Machine Driver Loop  
+The state machine runs in a loop, processing messages and advancing Raft’s internal clock:  
+
+```rust
+pub async fn run(&mut self) {
+    let mut raft_node = self.new_node().await;
+    let heartbeat_interval = Duration::from_millis(100);
+    let mut last_tick = Instant::now();
+
+    loop {
+        // Handle stop signal
+        if let Ok(true) = self.stop_recv.try_recv() {
+            info!("Raft node shutting down.");
+            break;
+        }
+
+        // Process incoming messages (votes, heartbeats, client requests)
+        match timeout(heartbeat_interval, self.receiver.recv()).await {
+            Ok(Some(RaftMessage::Raft { message, chan })) => {
+                if let Err(e) = raft_node.step(message) {
+                    error!("Raft step failed: {:?}", e);
+                }
+                let _ = chan.send(RaftResponseMesage::Success);
+            }
+            Ok(Some(RaftMessage::Propose { data, chan })) => {
+                let seq = self.seqnum.fetch_add(1, Ordering::Relaxed);
+                if let Err(e) = raft_node.propose(serialize(&seq).unwrap(), data) {
+                    error!("Propose failed: {:?}", e);
+                }
+                self.resp_channel.insert(seq, chan);
+            }
+            _ => {} // No message; proceed to tick
+        }
+
+        // Advance Raft's internal clock
+        if last_tick.elapsed() >= heartbeat_interval {
+            raft_node.tick();
+            last_tick = Instant::now();
+        }
+
+        // Process committed entries and send messages
+        self.on_ready(&mut raft_node).await;
+    }
+}
+```  
+
+
+#### 3. Processing Ready State (`on_ready`)  
+`on_ready` handles Raft’s "ready" state—actions like persisting logs, sending messages, and applying state changes:  
+
+```rust
+async fn on_ready(&mut self, raft_node: &mut RawNode<RaftRocksDBStorage>) {
+    if !raft_node.has_ready() {
+        return;
+    }
+    let mut ready = raft_node.ready();
+
+    // Send messages to other nodes (heartbeats, votes, etc.)
+    if !ready.messages().is_empty() {
+        self.send_messages(ready.take_messages()).await;
+    }
+
+    // Persist snapshot (if needed)
+    if *ready.snapshot() != Snapshot::default() {
+        let snapshot = ready.snapshot().clone();
+        info!("Saving snapshot: term={}, index={}", snapshot.term(), snapshot.index());
+        raft_node.mut_store().apply_snapshot(snapshot).unwrap();
+    }
+
+    // Persist new log entries
+    if !ready.entries().is_empty() {
+        raft_node.mut_store().append(ready.entries()).unwrap();
+    }
+
+    // Apply committed entries to state machine
+    self.handle_committed_entries(raft_node, ready.take_committed_entries());
+
+    // Persist hard state (term, vote, commit index)
+    if let Some(hs) = ready.hs() {
+        raft_node.mut_store().set_hard_state(hs.clone()).unwrap();
+    }
+
+    // Send persisted messages
+    if !ready.persisted_messages().is_empty() {
+        self.send_messages(ready.take_persisted_messages()).await;
+    }
+
+    // Advance Raft's internal state
+    let light_rd = raft_node.advance(ready);
+    if let Some(commit) = light_rd.commit_index() {
+        raft_node.mut_store().set_hard_state_comit(commit).unwrap();
+    }
+    self.send_messages(light_rd.take_messages()).await;
+    self.handle_committed_entries(raft_node, light_rd.take_committed_entries());
+    raft_node.advance_apply();
+}
+```  
+
+
+### Cluster Formation: How Nodes Collaborate  
+When multiple nodes start, they:  
+1. **Discover Peers**: Via `ConfState` (configured voter list).  
+2. **Elect a Leader**: If no leader exists, a node triggers an election (sending `MsgRequestVote`). The node with the most votes becomes leader.  
+3. **Maintain Heartbeats**: The leader sends periodic heartbeats to followers. If a follower misses heartbeats, it triggers a new election.  
+
+
+## Mermaid Diagrams for Clarity  
+
+### Single-Node Storage Architecture  
+```mermaid
+flowchart LR
+    A[Metadata Service] --> B[RocksDB Engine]

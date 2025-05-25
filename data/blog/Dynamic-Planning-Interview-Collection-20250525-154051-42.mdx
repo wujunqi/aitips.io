@@ -1,0 +1,296 @@
+---
+title: "Mastering Dynamic Programming: Optimizing Subproblems, Solving Variations, and Trading Stocks"
+date: "2025-05-25"
+tags: ["Dynamic Programming", "Algorithms", "Optimization", "Subarray", "Stock Trading"]
+series: "Dynamic Programming Deep Dive"
+categories: "algorithm"
+summary: "Explore dynamic programming techniques: optimize overlapping subproblems with memoization, tackle subarray variations, and solve stock trading problems. Learn to apply DP to real-world scenarios with clear patterns and code examples."
+images:
+  [
+    "/static/images/banners/53.jpeg",
+  ]
+authors: ["default"]
+---
+
+Dynamic programming (DP) is a cornerstone of algorithm design, enabling us to solve complex optimization problems by breaking them into smaller, reusable subproblems. In this guide, we’ll dissect three critical DP scenarios—**overlapping subproblems with memoization**, **subarray variations**, and **stock trading problems**—to master their patterns and implementations. Whether you’re prepping for interviews or building efficient systems, these techniques will empower you to tackle DP challenges with confidence.  
+
+
+### Part 1: Overlapping Subproblems & Memoization  
+At the heart of many inefficient recursive algorithms lies **overlapping subproblems**—redundant calculations of the same subproblem multiple times. Let’s use the Fibonacci sequence and coin change problem to illustrate how memoization eliminates this redundancy.  
+
+
+#### The Fibonacci Problem: A Case of Overlapping Subproblems  
+The Fibonacci sequence is defined as:  
+$$ F(n) = \begin{cases} 0 & n=0 \\ 1 & n=1 \\ F(n-1) + F(n-2) & n>1 \end{cases} $$  
+
+A naive recursive implementation (below) has exponential time complexity ($O(2^n)$) due to repeated calculations (e.g., $F(8)$ is computed multiple times in $F(10)$’s recursion tree).  
+
+```java
+int Fibonacci(int n) {
+  if (n == 0 || n == 1) return n;
+  return Fibonacci(n - 1) + Fibonacci(n - 2);
+}
+```  
+
+To visualize the redundancy, consider the recursion tree for $F(10)$:  
+
+```mermaid
+flowchart LR
+    A[F(10)] --> B[F(9)]
+    A --> C[F(8)]
+    B --> D[F(8)]
+    B --> E[F(7)]
+    C --> F[F(7)]
+    C --> G[F(6)]
+    D --> H[F(7)]
+    D --> I[F(6)]
+    classDef overlap fill:#f99,stroke:#333
+    class B,C,D,E,F,H,I overlap
+```  
+
+Notice how $F(8)$, $F(7)$, and $F(6)$ are recalculated—these are overlapping subproblems.  
+
+
+#### Memoization: Caching to Eliminate Redundancy  
+Memoization (or "caching") stores results of solved subproblems to avoid recomputation. For Fibonacci, we use an array to cache results:  
+
+```java
+int fibonacciAdvance(int n) {
+  int[] memo = new int[n + 1]; // Cache to store subproblem results
+  return fibonacciHelper(n, memo);
+}
+
+int fibonacciHelper(int n, int[] memo) {
+  if (n == 0 || n == 1) return n;
+  if (memo[n] != 0) return memo[n]; // Reuse cached result
+  memo[n] = fibonacciHelper(n - 1, memo) + fibonacciHelper(n - 2, memo);
+  return memo[n];
+}
+```  
+
+This reduces time complexity to $O(n)$ (subproblems are solved once, then reused).  
+
+
+#### Coin Change: Applying Memoization to Optimization Problems  
+The coin change problem asks: *What’s the minimum number of coins needed to make a total, given coin denominations?* Like Fibonacci, it has overlapping subproblems.  
+
+For example, finding the minimum coins for total `14` with denominations `[3,5]` involves repeated subproblems (e.g., calculating coins for `8` multiple times).  
+
+Memoization optimizes this:  
+
+```java
+int getMinCountsSol() {
+  int[] values = {3, 5};
+  int total = 14;
+  int[] memo = new int[total + 1];
+  Arrays.fill(memo, -2); // -2 = uncomputed state
+  memo[0] = 0; // Base case: 0 total needs 0 coins
+  return getMinCountsHelper(total, values, memo);
+}
+
+int getMinCountsHelper(int total, int[] values, int[] memo) {
+  if (memo[total] != -2) return memo[total]; // Reuse cached result if available
+
+  int minCount = Integer.MAX_VALUE;
+  for (int val : values) {
+    if (val > total) continue; // Skip if coin value exceeds remaining total
+    int restCount = getMinCountsHelper(total - val, values, memo);
+    if (restCount == -1) continue; // Invalid subproblem (no valid combination)
+    minCount = Math.min(minCount, 1 + restCount); // Update with current coin
+  }
+
+  memo[total] = (minCount == Integer.MAX_VALUE) ? -1 : minCount; // Cache result
+  return memo[total];
+}
+```  
+
+**Time Complexity**: With $n$ as the total and $m$ as the number of coin denominations, memoization reduces complexity from $O(m^n)$ (naive recursion) to $O(m \cdot n)$ (each subproblem is solved once, with $m$ iterations per subproblem).  
+
+
+#### Limitations of Memoization  
+While powerful, memoization isn’t a silver bullet:  
+- **No Overlapping Subproblems?** Problems like the N-Queens puzzle have no overlapping subproblems, so memoization won’t help.  
+- **Space Tradeoffs**: Caching large subproblems (e.g., high-dimensional states) can consume excessive memory.  
+
+
+### Part 2: Subarray Variations: Beyond the Basics  
+Subarray problems (where the solution requires contiguous elements) are a common DP domain. Let’s tackle two variants: *maximum sum of k non-overlapping subarrays* and *maximum product subarray*.  
+
+
+#### Problem 1: Maximum Sum of k Non-Overlapping Subarrays  
+Given an array `nums` and integer `k`, find the maximum sum of `k` non-overlapping subarrays.  
+
+##### Key Insight: Track Two States  
+We use two DP tables:  
+- `dp[i][j]`: Max sum for the first `i` elements split into `j` subarrays.  
+- `m[i][j]`: Max sum for the first `i` elements split into `j` subarrays, *with the i-th element in the j-th subarray*.  
+
+**State Transitions**:  
+$$ 
+dp[i][j] = \begin{cases} 
+dp[i-1][j-1] + nums[i-1] & i = j \\
+\max(dp[i-1][j], m[i][j]) & i > j 
+\end{cases} 
+$$  
+$$ 
+m[i][j] = \begin{cases} 
+m[i-1][j-1] + nums[i-1] & i = j \\
+\max(m[i-1][j], dp[i-1][j-1]) + nums[i-1] & i > j 
+\end{cases} 
+$$  
+
+##### Code Implementation  
+```java
+public int maxSubArray(int[] nums, int k) {
+  int n = nums.length;
+  int[][] dp = new int[n+1][k+1];
+  int[][] m = new int[n+1][k+1];
+
+  for (int i = 1; i &lt;= n; i++) {
+    for (int j = Math.min(i, k); j &gt; 0; j--) {
+      if (i == j) {
+        // Each element is its own subarray
+        m[i][j] = m[i-1][j-1] + nums[i-1];
+        dp[i][j] = dp[i-1][j-1] + nums[i-1];
+      } else {
+        // Either extend the j-th subarray or start a new one
+        m[i][j] = Math.max(m[i-1][j], dp[i-1][j-1]) + nums[i-1];
+        dp[i][j] = Math.max(dp[i-1][j], m[i][j]);
+      }
+    }
+  }
+  return dp[n][k];
+}
+```  
+
+
+#### Problem 2: Maximum Product Subarray  
+Given an array of integers (positive and negative), find the subarray with the maximum product.  
+
+##### Key Insight: Track Both Max and Min  
+Negative numbers can turn a min product into a max (and vice versa). Thus, we maintain two DP arrays:  
+- `dpMax[i]`: Max product of subarrays ending at index `i`.  
+- `dpMin[i]`: Min product of subarrays ending at index `i`.  
+
+**State Transitions**:  
+If `nums[i]` is negative, swap `dpMax[i-1]` and `dpMin[i-1]` (since multiplying by a negative flips max/min).  
+$$ 
+dpMax[i] = \max(nums[i], dpMax[i-1] \cdot nums[i], dpMin[i-1] \cdot nums[i]) 
+$$  
+$$ 
+dpMin[i] = \min(nums[i], dpMax[i-1] \cdot nums[i], dpMin[i-1] \cdot nums[i]) 
+$$  
+
+##### Code Implementation  
+```java
+public int getMaxProduct(int[] nums) {
+  int n = nums.length;
+  int[] dpMax = new int[n];
+  int[] dpMin = new int[n];
+  dpMax[0] = dpMin[0] = nums[0]; // Base case: single element
+  int res = nums[0];
+
+  for (int i = 1; i < n; i++) {
+    if (nums[i] < 0) {
+      // Swap max/min before multiplying by negative
+      int temp = dpMax[i-1];
+      dpMax[i-1] = dpMin[i-1];
+      dpMin[i-1] = temp;
+    }
+    dpMax[i] = Math.max(nums[i], dpMax[i-1] * nums[i]);
+    dpMin[i] = Math.min(nums[i], dpMin[i-1] * nums[i]);
+    res = Math.max(res, dpMax[i]); // Update global maximum
+  }
+  return res;
+}
+```  
+
+
+#### Subarray Problem Template  
+Most subarray DP problems follow this pattern:  
+1. **State Parameter**: Use the array index `i` (track progress through the array).  
+2. **DP Array**: 1D (simple cases) or 2D (complex cases, e.g., `k` subarrays).  
+3. **Transitions**: Derive `dp[i]` from `dp[i-1]` (or earlier indices) using max/min operations.  
+
+
+### Part 3: Stock Trading: A Classic DP Case Study  
+Stock trading problems (e.g., "max profit with at most 2 transactions") are quintessential DP challenges. Let’s break down the "at most 2 transactions" problem and generalize it.  
+
+
+#### Problem: Max Profit with At Most 2 Transactions  
+Given daily stock prices, find the maximum profit with at most 2 buy-sell transactions (no overlapping trades).  
+
+##### Key Insight: Track Three States  
+We use a 3D DP array `dp[i][j][k]`, where:  
+- `i`: Current day (0-based).  
+- `j`: 0 (not holding stock) or 1 (holding stock).  
+- `k`: Number of transactions completed (0, 1, or 2).  
+
+**State Transitions**:  
+- If not holding (`j=0`): Profit comes from selling today or already being sold.  
+- If holding (`j=1`): Profit comes from buying today or already being held.  
+
+$$ 
+dp[i][0][0] = 0 \quad \text{(no transactions, no stock)} 
+$$  
+$$ 
+dp[i][0][1] = \max(dp[i-1][1][0] + prices[i], dp[i-1][0][1]) 
+$$  
+$$ 
+dp[i][0][2] = \max(dp[i-1][1][1] + prices[i], dp[i-1][0][2]) 
+$$  
+$$ 
+dp[i][1][0] = \max(dp[i-1][0][0] - prices[i], dp[i-1][1][0]) 
+$$  
+$$ 
+dp[i][1][1] = \max(dp[i-1][0][1] - prices[i], dp[i-1][1][1]) 
+$$  
+
+
+##### Code Implementation  
+```java
+int getMaxStock(int[] prices) {
+  int m = prices.length;
+  int[][][] dp = new int[m][2][3];
+
+  // Initialize day 0
+  dp[0][0][0] = 0;
+  dp[0][0][1] = 0;
+  dp[0][0][2] = 0;
+  dp[0][1][0] = -prices[0]; // Buy on day 0
+  dp[0][1][1] = -prices[0]; // Buy on day 0 (for 1st transaction)
+  dp[0][1][2] = -prices[0]; // Buy on day 0 (for 2nd transaction, invalid but initialized)
+
+  for (int i = 1; i < m; i++) {
+    dp[i][0][0] = 0; // No transactions, no stock
+    // Sell to complete 1st transaction
+    dp[i][0][1] = Math.max(dp[i-1][1][0] + prices[i], dp[i-1][0][1]);
+    // Sell to complete 2nd transaction
+    dp[i][0][2] = Math.max(dp[i-1][1][1] + prices[i], dp[i-1][0][2]);
+    // Buy (no prior transactions)
+    dp[i][1][0] = Math.max(dp[i-1][0][0] - prices[i], dp[i-1][1][0]);
+    // Buy (after 1st transaction)
+    dp[i][1][1] = Math.max(dp[i-1][0][1] - prices[i], dp[i-1][1][1]);
+    dp[i][1][2] = 0; // Invalid (can't hold after 2 sales)
+  }
+
+  return Math.max(dp[m-1][0][1], dp[m-1][0][2]);
+}
+```  
+
+
+#### Generalizing to k Transactions  
+To solve "max profit with at most `k` transactions," extend the 3D DP array to track up to `k` transactions. The core logic remains: track holding state, transaction count, and daily prices.  
+
+
+### Final Thoughts: The DP Mindset  
+Dynamic programming thrives on identifying **overlapping subproblems**, defining **state parameters**, and crafting **transition rules**. Whether optimizing Fibonacci with memoization, solving subarray variations, or trading stocks, the pattern is clear:  
+
+1. **Identify Subproblems**: Break the problem into smaller, reusable parts.  
+2. **Define State**: Use parameters (e.g., index, transaction count, holding state) to represent subproblem states.  
+3. **Cache Results**: Use memoization (arrays/hash maps) to avoid redundant work.  
+4. **Transitions**: Derive current state from previous states using logical operations (max, min, arithmetic).  
+
+By mastering these steps, you’ll turn complex problems into manageable, efficient solutions—both in interviews and real-world systems.  
+
+Now go forth and DP all the things! 🚀

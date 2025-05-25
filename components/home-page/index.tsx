@@ -20,17 +20,17 @@ export function Home({
 
       <div className="relative mx-auto max-w-4xl px-4 py-12 sm:px-6 md:max-w-5xl lg:max-w-6xl">
         {/* Welcome Area */}
-        <section className="mb-24 overflow-hidden rounded-3xl bg-gradient-to-br from-white to-gray-50 p-8 shadow-xl dark:from-gray-900 dark:to-gray-950 dark:shadow-2xl dark:shadow-blue-950/5">
+        <section className="mb-16 overflow-hidden rounded-3xl bg-gradient-to-br from-white to-gray-50 p-8 shadow-xl dark:from-gray-900 dark:to-gray-950 dark:shadow-2xl dark:shadow-blue-950/5">
           <WelcomeSection />
         </section>
 
         {/* Latest Articles Section */}
-        <section className="mb-24 transform overflow-hidden rounded-3xl bg-white p-8 shadow-xl transition-all hover:shadow-2xl dark:bg-gray-900 dark:shadow-2xl dark:shadow-blue-950/5">
+        <section className="mb-16 transform overflow-hidden rounded-3xl bg-white p-8 shadow-xl transition-all hover:shadow-2xl dark:bg-gray-900 dark:shadow-2xl dark:shadow-blue-950/5">
           <LatestPosts posts={posts} snippets={snippets} />
         </section>
 
         {/* Series Section */}
-        <section className="mb-24 transform overflow-hidden rounded-3xl bg-white p-8 shadow-xl transition-all hover:shadow-2xl dark:bg-gray-900 dark:shadow-2xl dark:shadow-blue-950/5">
+        <section className="mb-16 transform overflow-hidden rounded-3xl bg-white p-8 shadow-xl transition-all hover:shadow-2xl dark:bg-gray-900 dark:shadow-2xl dark:shadow-blue-950/5">
           <SeriesShowcase />
         </section>
 

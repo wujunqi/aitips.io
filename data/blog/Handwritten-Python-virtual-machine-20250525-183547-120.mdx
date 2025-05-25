@@ -1,0 +1,291 @@
+---
+title: 'Building a Python-like Virtual Machine: OOP, GC, and Function Execution'
+date: '2025-05-25'
+tags: ['Python', 'Virtual Machine', 'OOP', 'Garbage Collection', 'Function Execution']
+series: "Handwritten Python Virtual Machine"
+categories: "backend"
+summary: 'Learn how to implement core features of a Python-like VM: object-oriented capabilities (method overloading, inheritance with C3 MRO), Copy-based garbage collection, and function execution with stack frames.'
+images:
+  [
+    '/static/images/banners/20.jpeg',
+  ]
+authors: ['default']
+---
+
+# Building a Python-like Virtual Machine: OOP, GC, and Function Execution  
+
+Developing a custom virtual machine (VM) offers deep insights into language runtime mechanics. In this guide, we integrate three key aspects of a Python-like VM: **object-oriented (OOP) features**, **garbage collection (GC) with the Copy algorithm**, and **function execution with stack frames**. Let’s break down how to implement these components from scratch.  
+
+
+## Part 1: Object-Oriented Features in the VM  
+
+Python’s OOP relies on encapsulation, inheritance, and polymorphism. We’ll implement method overloading, special operator support, and multi-inheritance with the **C3 Method Resolution Order (MRO)** algorithm.  
+
+
+### 1.1 Overloading Built-in Methods  
+Python allows custom types to override built-in behaviors (e.g., `len()`, `str()`) via *special methods* (like `__len__`, `__str__`).  
+
+#### Example: Enabling `len()` for Custom Types  
+To make `len()` work with a `Vector` class:  
+```python
+class Vector:
+    def __init__(self, x, y):
+        self.x, self.y = x, y
+    def __len__(self):
+        return self.x**2 + self.y**2
+
+print(len(Vector(3, 4)))  # Output: 25
+```  
+
+#### VM Implementation (C++ Snippets)  
+1. **Expose `len()` in the VM**:  
+   Bind `len` to a function that calls the object’s `len()` method.  
+   ```c++
+   // vm/runtime/interpreter.cpp
+   _builtins->put(new HiString("len"), new FunctionObject(object_len));
+
+   // vm/runtime/functionObject.cpp
+   HiObject* object_len(HiList* args, HiDict* kwargs) {
+       return args->get(0)->len();
+   }
+
+   // vm/object/hiObject.cpp
+   HiObject* HiObject::len() {
+       return klass()->len(this);
+   }
+   ```  
+
+2. **Klass-level `len()` Handling**:  
+   Use `find_and_call` to invoke the object’s `__len__` method.  
+   ```c++
+   HiObject* Klass::len(HiObject* obj) {
+       return find_and_call(obj, nullptr, ST(len));
+   }
+   ```  
+
+3. **Primitive Type Support**:  
+   For `HiString`, implement `len()` to return the string’s length:  
+   ```c++
+   HiObject* StringKlass::len(HiObject* obj) {
+       return new HiInteger(obj->as&lt;HiString&gt;()->length());
+   }
+   ```  
+
+
+### 1.2 Overloading Special Operators  
+Python lets you override operators like `()`, `[]`, and `.` (attribute access) via special methods (`__call__`, `__getitem__`, `__getattr__`).  
+
+#### Example: Function-like Objects with `__call__`  
+```python
+class Functor:
+    def __call__(self):
+        print("Calling functor!")
+
+f = Functor()
+f()  # Output: "Calling functor!"
+```  
+
+#### VM Implementation: `__call__` Support  
+In `Klass`, add a `call` method to invoke `__call__`:  
+```c++
+HiObject* Klass::call(HiObject* x, HiList* args, HiDict* kwargs) {
+    HiObject* callable = x->getattr(ST(call));
+    if (callable == Universe::HiNone) {
+        x->print();
+        printf(" is non-callable\n");
+        assert(false);
+    }
+    return Interpreter::get_instance()->call_virtual(callable, args);
+}
+```  
+
+
+### 1.3 Class Inheritance with C3 MRO  
+Python supports multi-inheritance, and method lookup uses the **C3 MRO** algorithm to resolve diamond inheritance ambiguities.  
+
+#### C3 MRO Basics  
+For a class `G(E, F)` where `E(A, B)` and `F(B, C)`, C3 computes MRO as:  
+```plain
+mro(G) = [G] + merge(mro(E), mro(F))
+```  
+
+#### VM Implementation: C3 MRO  
+1. **Track Superclasses**:  
+   In `Klass`, store superclasses in a `_super` list and compute MRO with `order_supers()`.  
+   ```c++
+   class Klass {
+   private:
+       HiList* _super;  // Superclasses
+       HiList* _mro;    // Computed MRO
+   public:
+       void order_supers() {
+           // Implement C3 merge logic to compute _mro
+       }
+   };
+   ```  
+
+2. **Method Lookup in MRO**:  
+   When resolving attributes, check the class’s MRO:  
+   ```c++
+   HiObject* Klass::find_in_mro(HiObject* obj, HiString* name) {
+       HiObject* x = obj->klass()->klass_dict()->get(name);
+       if (x != Universe::HiNone) return x;
+       for (int i = 0; i &lt; obj-&gt;klass()->mro()->length(); i++) {
+           x = obj->klass()->mro()->get(i)->getattr(name);
+           if (x != Universe::HiNone) return x;
+       }
+       return x;
+   }
+   ```  
+
+
+## Part 2: Garbage Collection with the Copy Algorithm  
+
+The **Copy GC algorithm** splits memory into two spaces (*From* and *To*). New objects allocate in *From*; when full, live objects copy to *To*, and spaces swap.  
+
+
+### 2.1 Copy Algorithm Basics  
+1. **Memory Spaces**:  
+   - *From (Eden)*: Allocates new objects.  
+   - *To (Survivor)*: Stores live objects during GC.  
+2. **GC Trigger**: When *From* is full, copy live objects to *To*, then swap spaces.  
+
+
+### 2.2 Heap and Space Implementation  
+Define `Space` (memory region) and `Heap` (manages Eden, Survivor, and Metaspace):  
+
+```c++
+class Space {
+private:
+    char* _base;  // Start of memory
+    char* _top;   // Next free address
+    char* _end;   // End of memory
+    // ...
+public:
+    void* allocate(size_t size);  // Bump-pointer allocation
+};
+
+class Heap {
+private:
+    Space* eden;    // Allocation space
+    Space* survivor;// Survivor space
+    // ...
+public:
+    void* allocate(size_t size);  // Allocate in Eden; trigger GC if full
+    void gc();                    // Copy live objects to Survivor
+};
+```  
+
+
+### 2.3 Managing Object Allocation  
+Overload `new` to allocate objects in the VM’s heap (instead of the system heap):  
+
+```c++
+void* HiObject::operator new(size_t size) {
+    return Universe::heap->allocate(size);
+}
+```  
+
+This ensures all Python objects (e.g., `HiString`, `Klass`) are managed by the VM’s GC.  
+
+
+## Part 3: Function Execution and Stack Frames  
+
+Python treats functions as first-class citizens. We implement `FunctionObject` (runtime function), `CodeObject` (static code), and `FrameObject` (execution context).  
+
+
+### 3.1 Function vs. Code Objects  
+- `CodeObject`: Contains static code (bytecodes, constants, names).  
+- `FunctionObject`: Wraps `CodeObject` with runtime state (e.g., closures, defaults).  
+
+
+### 3.2 Stack Frames (`FrameObject`)  
+Each function call creates a `FrameObject` to track:  
+- Program counter (`_pc`): Current bytecode position.  
+- Local variables (`_locals`): Function-specific variables.  
+- Stack (`_stack`): Temporary values during execution.  
+
+```c++
+class FrameObject {
+public:
+    FrameObject(CodeObject* codes);
+    int _pc;                  // Program counter
+    Map&lt;HiObject*, HiObject*&gt;* _locals; // Local variables
+    ArrayList&lt;HiObject*&gt;* _stack;       // Execution stack
+    // ...
+};
+```  
+
+
+### 3.3 Bytecode Execution for Functions  
+Implement `MAKE_FUNCTION` (create `FunctionObject` from `CodeObject`) and `CALL_FUNCTION` (invoke function, create new `FrameObject`):  
+
+#### `MAKE_FUNCTION` Bytecode  
+```c++
+case ByteCode::MAKE_FUNCTION:
+    HiObject* code_obj = POP();
+    FunctionObject* fo = new FunctionObject(code_obj);
+    PUSH(fo);
+    break;
+```  
+
+#### `CALL_FUNCTION` Bytecode  
+```c++
+case ByteCode::CALL_FUNCTION:
+    FunctionObject* func = POP()->as&lt;FunctionObject&gt;();
+    FrameObject* new_frame = new FrameObject(func);
+    new_frame->set_sender(_frame);
+    _frame = new_frame;
+    break;
+```  
+
+
+### 3.4 Returning from Functions (`RETURN_VALUE`)  
+When a function exits, destroy its `FrameObject` and return to the caller’s frame:  
+
+```c++
+case ByteCode::RETURN_VALUE:
+    HiObject* ret_val = POP();
+    if (_frame->is_first_frame()) {
+        _ret_value = ret_val;
+        return;
+    }
+    leave_frame(ret_val);
+    break;
+
+void Interpreter::leave_frame(HiObject* ret_val) {
+    FrameObject* old_frame = _frame;
+    _frame = old_frame->sender();
+    _frame->stack()->add(ret_val);
+    delete old_frame;
+}
+```  
+
+
+## Visualizing Key Flows with Mermaid  
+
+### C3 MRO Calculation  
+```mermaid
+flowchart LR
+    A[Class G] --> B[Merge mro(E), mro(F)]
+    B --> C[Check valid head in MRO lists]
+    C --> D[Remove head, repeat until all lists empty]
+    D --> E[Final MRO: G, E, A, B, F, C, Object]
+```  
+
+### Copy GC Workflow  
+```mermaid
+flowchart TB
+    A[Allocate in Eden] --> B{Is Eden full?}
+    B -- Yes --> C[Copy live objects to Survivor]
+    C --> D[Swap Eden and Survivor]
+    D --> E[Continue allocation in new Eden]
+    B -- No --> E
+```  
+
+
+## Conclusion  
+
+Building a Python-like VM requires integrating OOP features (method overloading, inheritance with C3 MRO), efficient memory management (Copy GC), and dynamic function execution (stack frames). By implementing these components, you gain a deep understanding of how language runtimes work under the hood.  
+
+In future posts, we’ll explore advanced topics like exception handling, module systems, and performance optimizations. Stay tuned!

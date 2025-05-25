@@ -12,12 +12,14 @@ export default function NotFound() {
         <div className="space-x-2 pt-8 md:space-y-5 md:pt-12 xl:pt-16">
           <div className="max-w-md text-center">
             <p className="mb-4 text-xl font-bold leading-normal md:text-2xl">
-              嗯...看起来您迷路了。
+              Hmm... it looks like you're lost.
               <Twemoji emoji={'face-with-monocle'} />
             </p>
-            <p className="mb-8">不过别担心，您可以在我的主页上找到许多其他内容。</p>
+            <p className="mb-8">
+              But don't worry, you can find plenty of other things on my homepage.
+            </p>
             <Link href="/">
-              <Button>返回主页</Button>
+              <Button>Back to homepage</Button>
             </Link>
           </div>
         </div>

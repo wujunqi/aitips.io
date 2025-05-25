@@ -17,6 +17,8 @@ import { GradientDivider } from '~/components/ui/gradient-divider'
 import { SITE_METADATA } from '~/data/site-metadata'
 import type { StatsType } from '~/db/schema'
 import type { CoreContent } from '~/types/data'
+import { allBlogs } from 'contentlayer/generated'
+import { getSeriesPosts } from '~/utils/misc'
 
 interface LayoutProps {
   content: CoreContent<Blog>
@@ -24,13 +26,14 @@ interface LayoutProps {
   next?: { path: string; title: string }
   prev?: { path: string; title: string }
   children: ReactNode
-  seriesPosts?: CoreContent<Blog>[]
 }
 
-export function PostLayout({ content, next, prev, children, seriesPosts = [] }: LayoutProps) {
-  let { slug, images, lastmod, readingTime, date, filePath, title, tags, toc, type, series } =
-    content
+export function PostLayout({ content, next, prev, children }: LayoutProps) {
+  let { slug, images, lastmod, readingTime, date, filePath, title, tags, toc, type, series } = content
   let postUrl = `${SITE_METADATA.siteUrl}/${type.toLowerCase()}/${slug}`
+  
+  // Get series posts if this post belongs to a series
+  let seriesPosts = series && typeof series === 'string' ? getSeriesPosts(allBlogs, series) : []
 
   return (
     <Container className="pt-4 lg:pt-12">
@@ -61,7 +64,7 @@ export function PostLayout({ content, next, prev, children, seriesPosts = [] }: 
         <GradientDivider className="mb-2 mt-1" />
         <div className="grid grid-cols-1 gap-12 pb-10 pt-8 lg:grid-cols-12 lg:pt-10">
           <div className="divide-y divide-gray-200 dark:divide-gray-700 lg:col-span-8 xl:col-span-9">
-            {series && seriesPosts.length > 0 && (
+            {series && typeof series === 'string' && seriesPosts.length > 1 && (
               <Series title={series} posts={seriesPosts} currentSlug={slug} />
             )}
             <div className="prose max-w-none dark:prose-invert lg:prose-lg lg:pb-8">{children}</div>

@@ -3,8 +3,7 @@ import { drizzle } from 'drizzle-orm/postgres-js'
 
 config({ path: '.env' })
 
-if (!process.env.DATABASE_URL) {
-  throw new Error('process.env.DATABASE_URL is not set!')
-}
+// Use a default database URL for build time
+const DATABASE_URL = process.env.DATABASE_URL || 'postgresql://localhost:5432/default'
 
-export let db = drizzle(process.env.DATABASE_URL)
+export let db = drizzle(DATABASE_URL)

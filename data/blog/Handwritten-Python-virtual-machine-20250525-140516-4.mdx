@@ -1,0 +1,330 @@
+---
+title: 'Building a Python Virtual Machine: OOP, Flexible Function Params, and Closures'
+date: '2025-05-25'
+tags: ['Python', 'Virtual Machine', 'OOP', 'Closures', 'Function Parameters']
+series: "Handwritten Python Virtual Machine"
+categories: "backend"
+summary: 'Explore key Python VM features: overloading built-in methods/operators, class inheritance with C3 MRO, flexible function parameters, and closures. Learn how these components work under the hood.'
+images:
+  [
+    '/static/images/banners/84.jpeg',
+  ]
+authors: ['default']
+---
+
+In this installment of our "Handwritten Python Virtual Machine" series, we dive into three critical components of Python’s runtime: **object-oriented programming (OOP) features**, **flexible function parameter handling**, and **closures with decorators**. These features enable Python’s expressive syntax while maintaining compatibility with its design philosophy. We’ll break down how to implement each in a custom VM, from overloading built-ins to resolving method inheritance and managing lexical scoping.  
+
+
+### 1. Overloading Built-in Methods and Operators  
+Python’s "magic methods" (dunder methods like `__len__`) let objects emulate built-in behavior. Let’s implement method overloading for built-ins and special operators.  
+
+
+#### Built-in Method Overloading  
+To make custom types work with built-in functions (e.g., `len()`), we override dunder methods. For example, adding `__len__` to a `Vector` class:  
+
+```python
+class Vector(object):
+    def __init__(self, x, y):
+        self.x = x  # Initialize x-coordinate
+        self.y = y  # Initialize y-coordinate
+
+    def __len__(self):
+        return self.x * self.x + self.y * self.y  # Magnitude squared
+
+print(len(Vector(3, 4)))  # Output: 25 (3² + 4²)
+```  
+
+In our VM (implemented in C++), we bind `len` to a handler that calls `__len__`:  
+
+```cpp
+// vm/runtime/interpreter.cpp
+_builtins->put(new HiString("len"), new FunctionObject(object_len));  // Bind `len` to object_len function
+
+// vm/runtime/functionObject.cpp
+HiObject* object_len(HiList* args, HiDict* kwargs) {
+    return args->get(0)->len();  // Delegate to object's __len__ method
+}
+
+// vm/object/hiObject.cpp
+HiObject* HiObject::len() {
+    return klass()->len(this);  // Call klass-specific len logic
+}
+
+// vm/object/klass.cpp
+HiObject* Klass::len(HiObject* obj) {
+    return find_and_call(obj, nullptr, ST(len));  // Invoke __len__ method
+}
+```  
+
+For built-in types like `str`, we override `len` directly:  
+
+```cpp
+HiObject* StringKlass::len(HiObject* obj) {
+    return new HiInteger(obj->as&lt;HiString&gt;()->length());  // Return string length
+}
+```  
+
+
+#### Special Operator Overloading  
+Python lets you overload operators (e.g., `()`, `[]`, `.`) via dunder methods.  
+
+##### Function Call Operator (`__call__`)  
+Enable objects to act like functions:  
+
+```python
+class Functor(object):
+    def __call__(self):
+        print("Calling functor!")
+
+f = Functor()
+f()  # Output: "Calling functor!"
+```  
+
+In C++, implement `Klass::call` to invoke `__call__`:  
+
+```cpp
+HiObject* Klass::call(HiObject* x, HiList* args, HiDict* kwargs) {
+    HiObject* callable = x->getattr(ST(call));  // Look up __call__ method
+    if (callable == Universe::HiNone) {
+        x->print();
+        printf(" is non-callable\n");
+        assert(false);
+    }
+    return Interpreter::get_instance()->call_virtual(callable, args);  // Call __call__
+}
+```  
+
+##### Subscript Operator (`[]`)  
+Overload `[]` with `__getitem__`, `__setitem__`, `__delitem__`:  
+
+```python
+class A(object):
+    def __init__(self, *args):
+        self.attrs = {}
+        # Parse args into key-value pairs
+        while args:
+            k, v, *args = args
+            self.attrs[k] = v
+
+    def __getitem__(self, key):
+        return self.attrs.get(key, "Error")
+
+a = A("hello", "hi", "how", "are")
+print(a["hello"])  # Output: "hi"
+```  
+
+In the VM, map `[]` to `subscr` in `Klass`:  
+
+```cpp
+HiObject* Klass::subscr(HiObject* x, HiObject* y) {
+    HiList* args = new HiList();
+    args->append(y);
+    return find_and_call(x, args, ST(getitem));  // Invoke __getitem__
+}
+
+void Klass::store_subscr(HiObject* x, HiObject* y, HiObject* z) {
+    HiList* args = new HiList();
+    args->append(y);
+    args->append(z);
+    find_and_call(x, args, ST(setitem));  // Invoke __setitem__
+}
+```  
+
+
+### 2. Class Inheritance with C3 MRO  
+Python supports multiple inheritance, so we use the **C3 linearization algorithm** to resolve method lookup order (MRO).  
+
+
+#### Method Resolution Order (MRO)  
+For a class `G(E, F)` where `E(A, B)` and `F(B, C)`, C3 ensures a consistent lookup order. The algorithm merges parent MROs, prioritizing local classes first and resolving diamond inheritance.  
+
+
+#### Implementing C3 in Code  
+We track a class’s superclasses and compute MRO:  
+
+```cpp
+// vm/object/klass.hpp
+class Klass {
+private:
+    HiList* _super;  // Superclasses
+    HiList* _mro;    // Computed MRO
+public:
+    void order_supers();  // Compute MRO via C3
+    HiList* mro() { return _mro; }
+};
+
+// vm/object/klass.cpp
+HiList* Klass::merge(HiList* supers) {
+    // C3 merge logic: select valid head, remove, recurse
+    // (Full implementation in article)
+}
+
+void Klass::order_supers() {
+    if (_super == nullptr) {
+        _mro = new HiList();
+        _mro->append(_type_object);
+        return;
+    }
+    HiList* all = new HiList();
+    for (int i = 0; i &lt; _super-&gt;length(); i++) {
+        all->append(linear(_super->get(i)->as&lt;HiTypeObject&gt;()));  // Collect parent MROs
+    }
+    _mro = merge(all);  // Merge via C3
+    _mro->insert(0, _type_object);  // Prepend current class
+}
+```  
+
+
+### 3. Flexible Function Parameters  
+Python supports keyword arguments, `*args`, and `**kwargs`. Let’s implement these in `FrameObject`.  
+
+
+#### Keyword and Variable Arguments  
+A function like `def foo(a, b, *args, **kwargs)` must handle:  
+- Positional args (`a`, `b`)  
+- Extra positional args (`*args`)  
+- Keyword args (`**kwargs`)  
+
+In `FrameObject`’s constructor, we map args to locals:  
+
+```cpp
+FrameObject::FrameObject(FunctionObject* func, ObjList args, HiList* kwargs) {
+    // ... (initialization)
+    const int argcnt = _codes->_argcount;
+    const int na = args ? args->length() : 0;
+    const int nk = kwargs ? kwargs->size() : 0;
+
+    // Handle default parameters
+    if (func->_defaults) { /* ... */ }
+
+    // Handle *args (varargs)
+    HiList* alist = (_codes->_flag & CO_VARARGS) ? new HiList() : nullptr;
+    // Handle **kwargs (varkwargs)
+    HiDict* adict = (_codes->_flag & CO_VARKEYWORDS) ? new HiDict() : nullptr;
+
+    // Assign positional args
+    for (int i = 0; i &lt; argcnt; i++) {
+        _fast_locals-&gt;set(i, args->get(i));
+    }
+
+    // Assign extra positional args to *args
+    if (argcnt &lt; na - nk) {
+        if (alist) {
+            for (int i = argcnt; i < na - nk; i++) {
+                alist-&gt;append(args->get(i));
+            }
+        } else {
+            report_error("Unexpected positional argument");
+        }
+    }
+
+    // Assign keyword args to **kwargs or locals
+    if (nk > 0) {
+        for (int i = 0; i &lt; nk; i++) {
+            HiObject* key = kwargs-&gt;get(i);
+            HiObject* value = args->get(na - nk + i);
+            int index = _codes->_var_names->index(key);
+            if (index &lt; 0 || index &gt;= argcnt) {
+                if (adict) adict->put(key, value);
+                else report_error("Unexpected keyword argument");
+            } else {
+                _fast_locals->set(index, value);
+            }
+        }
+    }
+
+    // Attach *args and **kwargs to locals
+    if (alist) _fast_locals->add(alist);
+    if (adict) _fast_locals->add(adict);
+}
+```  
+
+
+### 4. Closures and Decorators  
+Closures let inner functions access outer function variables. Decorators build on closures to modify function behavior.  
+
+
+#### Closure Mechanics  
+Consider a function returning another function that accesses a local variable:  
+
+```python
+def func():
+    x = 2
+    def say():
+        print(x)
+    return say
+
+f = func()
+f()  # Output: 2
+```  
+
+To implement this, we use `CellObject` to track outer variables:  
+
+```cpp
+class CellObject : public HiObject {
+private:
+    HiList* _table;  // Variable table (e.g., outer frame's locals)
+    int _index;      // Index in the table
+public:
+    CellObject(HiList* t, int i) : _table(t), _index(i) {}
+    HiObject* value() { return _table->get(_index); }
+    void set_value(HiObject* o) { _table->set(_index, o); }
+};
+```  
+
+Bytecode like `STORE_DEREF` and `LOAD_CLOSURE` manage cell variables:  
+
+```cpp
+// Handle STORE_DEREF (store to cell variable)
+case ByteCode::STORE_DEREF:
+    HiObject* v = _frame->closure()->get(op_arg);
+    HiObject* w = POP();
+    if (v && v->klass() == CellKlass::get_instance()) {
+        v->as&lt;CellObject&gt;()->set_value(w);
+    } else {
+        _frame->closure()->set(op_arg, w);
+    }
+    break;
+
+// Handle LOAD_CLOSURE (load cell variable)
+case ByteCode::LOAD_CLOSURE:
+    HiObject* v = _frame->closure()->get(op_arg);
+    if (!v) {
+        v = _frame->get_cell_from_parameter(op_arg);
+        _frame->closure()->set(op_arg, v);
+    }
+    PUSH(v->klass() == CellKlass::get_instance() ? v : new CellObject(_frame->closure(), op_arg));
+    break;
+```  
+
+
+#### Function Decorators  
+Decorators wrap functions using closures. For example:  
+
+```python
+def call_cnt(fn):
+    cnt = 0
+    def inner(*args):
+        nonlocal cnt
+        cnt += 1
+        print(f"Call {cnt}")
+        return fn(*args)
+    return inner
+
+@call_cnt
+def add(a, b):
+    return a + b
+
+print(add(1, 2))  # Output: "Call 1" then 3
+```  
+
+This desugars to `add = call_cnt(add)`, leveraging closures to track `cnt`.  
+
+
+### Conclusion  
+In this deep dive, we implemented:  
+- **OOP features**: Method/operator overloading, multiple inheritance with C3 MRO.  
+- **Flexible parameters**: Keyword args, `*args`, and `**kwargs`.  
+- **Closures/decorators**: Lexical scoping with `CellObject` and syntactic sugar for decorators.  
+
+Next, we’ll tackle **memory management** to resolve leaks from our "new-only" approach. Stay tuned for the next chapter in building a Python VM!

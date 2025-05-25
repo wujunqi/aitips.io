@@ -1,0 +1,279 @@
+---
+title: 'Mastering Go Concurrency Primitives: sync.Once, sync.Cond, and Memory Model Insights'
+date: '2024-09-25'
+tags: ['Go', 'Concurrency', 'sync.Once', 'sync.Cond', 'Memory Model']
+series: 'Go Concurrency Deep Dive'
+categories: 'backend'
+summary: 'Learn how to use sync.Once for one-time initialization, sync.Cond for wait-notify coordination, and leverage Go’s memory model to ensure safe and efficient concurrent programming.'
+images:
+  [
+    '/static/images/banners/78.jpeg',
+  ]
+authors: ['default']
+---
+
+Concurrency is at the heart of Go’s design, enabling developers to build efficient, scalable systems. Three critical components of Go’s concurrency toolkit are `sync.Once`, `sync.Cond`, and the **memory model**—each addressing unique challenges in coordinating goroutines and ensuring safe data access. In this guide, we’ll deep-dive into these concepts, exploring their use cases, implementations, and how the memory model guarantees correctness.  
+
+
+### 1. sync.Once: One-Time Initialization Done Right  
+
+#### What is `sync.Once`?  
+`sync.Once` is a concurrency primitive that guarantees a function runs **exactly once**, even when invoked by multiple goroutines. It’s ideal for initializing singletons, shared resources, or test fixtures where “execute once” semantics are critical.  
+
+
+#### Use Cases  
+- **Singleton Initialization**: Ensure a resource (e.g., a database connection, configuration loader) is initialized once and reused across goroutines.  
+- **Lazy Initialization**: Defer resource creation until it’s first needed (improves startup performance).  
+- **Test Setup**: Initialize test dependencies once per test suite to avoid redundant work.  
+
+
+##### Example: Lazy Network Connection  
+Here’s how to use `sync.Once` for lazy initialization of a TCP connection:  
+```go
+package main
+
+import (
+    "net"
+    "sync"
+    "time"
+)
+
+var (
+    conn     net.Conn   // Shared connection resource
+    connOnce sync.Once  // Ensures one-time initialization
+)
+
+func getConn() net.Conn {
+    connOnce.Do(func() { // Execute initialization exactly once
+        var err error
+        conn, err = net.DialTimeout("tcp", "google.com:80", 10*time.Second)
+        if err != nil {
+            panic(err) // Handle errors appropriately in production
+        }
+    })
+    return conn
+}
+```  
+In this example, `connOnce.Do(...)` ensures `net.DialTimeout` runs only once—even if hundreds of goroutines call `getConn()` simultaneously.  
+
+
+#### How `sync.Once` Works  
+A naive implementation using atomic flags fails if initialization takes time (other goroutines might see the “initialized” flag but the resource isn’t ready). The **correct implementation** uses a mutex and *double-checking* to ensure safety and performance:  
+
+```go
+type Once struct {
+    done uint32 // Atomic flag: 0 = uninitialized, 1 = initialized
+    m    sync.Mutex
+}
+
+func (o *Once) Do(f func()) {
+    // Fast path: skip locking if already initialized
+    if atomic.LoadUint32(&o.done) == 0 {
+        o.doSlow(f)
+    }
+}
+
+func (o *Once) doSlow(f func()) {
+    o.m.Lock()
+    defer o.m.Unlock()
+    // Double-check: ensure f() runs only if still uninitialized
+    if o.done == 0 {
+        defer atomic.StoreUint32(&o.done, 1)
+        f() // Execute the initialization function
+    }
+}
+```  
+- The first `atomic.LoadUint32` check avoids locking for already-initialized resources.  
+- The mutex ensures only one goroutine executes `f()`.  
+- The final `defer atomic.StoreUint32` marks initialization as complete *after* `f()` finishes.  
+
+
+#### Common Pitfall: Recursive `Do` Calls  
+Calling `once.Do(...)` inside the function passed to `Do` causes a **deadlock** (the mutex is already locked). Avoid nested calls on the same `sync.Once` instance:  
+```go
+func main() {
+    var once sync.Once
+    once.Do(func() {
+        once.Do(func() { // Deadlock! Mutex is already held.
+            println("initializing")
+        })
+    })
+}
+```  
+
+
+### 2. sync.Cond: Wait-Notify for Coordination  
+
+#### When to Use `sync.Cond`  
+`sync.Cond` (short for *condition variable*) coordinates goroutines waiting for a shared condition to be met. Unlike channels (which are often simpler), `Cond` excels in scenarios like:  
+- Waking *one* or *all* waiting goroutines.  
+- Repeatedly broadcasting notifications (e.g., a queue that reopens after temporary closure).  
+- Coordinating around shared state protected by a lock.  
+
+
+#### Core Methods  
+- `sync.NewCond(l Locker)`: Creates a `Cond` bound to a `sync.Mutex` or `sync.RWMutex`.  
+- `Signal()`: Wakes *one* waiting goroutine.  
+- `Broadcast()`: Wakes *all* waiting goroutines.  
+- `Wait()`: Releases the lock, blocks until woken, then re-acquires the lock.  
+
+
+##### Example: Marathon Race Coordinator  
+Imagine 10 runners preparing for a race—only when all are ready does the referee start the race:  
+```go
+func main() {
+    var (
+        cond = sync.NewCond(&sync.Mutex{})
+        ready int
+    )
+
+    // Runners prepare asynchronously
+    for i := 0; i < 10; i++ {
+        go func(runnerID int) {
+            time.Sleep(time.Duration(rand.Int63n(10)) * time.Second)
+            
+            cond.L.Lock()
+            ready++ // Update shared state under lock
+            cond.L.Unlock()
+            
+            println(fmt.Sprintf("Runner #%d is ready", runnerID))
+            cond.Broadcast() // Notify referee of progress
+        }(i)
+    }
+
+    // Referee waits for all runners to be ready
+    cond.L.Lock()
+    for ready != 10 { // Re-check condition after wakeup
+        cond.Wait() // Releases lock, waits, re-acquires lock
+        println("Referee checked: not all ready yet")
+    }
+    cond.L.Unlock()
+
+    println("All runners ready! Race starts...")
+}
+```  
+Key takeaways:  
+- `Wait()` **must** be called while holding the lock (to avoid panics).  
+- After waking, *re-check the condition*—wakeups don’t guarantee the condition is met!  
+
+
+#### How `sync.Cond` Works  
+Under the hood, `sync.Cond` uses a `notifyList` (a runtime-internal structure) to manage waiting goroutines:  
+```go
+type Cond struct {
+    L       Locker    // Associated mutex/rwmutex
+    notify  notifyList// Runtime-managed wait queue
+    // ... internal checks ...
+}
+
+func (c *Cond) Wait() {
+    c.L.Unlock()          // Temporarily release the lock
+    runtime_notifyListWait(&c.notify, t) // Block until woken
+    c.L.Lock()            // Re-acquire the lock after waking
+}
+
+func (c *Cond) Signal() {
+    runtime_notifyListNotifyOne(&c.notify) // Wake one goroutine
+}
+
+func (c *Cond) Broadcast() {
+    runtime_notifyListNotifyAll(&c.notify) // Wake all goroutines
+}
+```  
+- `Wait()` releases the lock to let other goroutines update the condition.  
+- `Signal()`/`Broadcast()` trigger wakeups without holding the lock.  
+
+
+#### Common Pitfalls  
+1. **Forgetting to Lock Before `Wait`**  
+   Calling `cond.Wait()` without holding `cond.L` causes a panic (unlocking an unlocked lock). Always lock first!  
+
+2. **Not Re-Checking the Condition**  
+   A wakeup (from `Signal`/`Broadcast`) doesn’t guarantee the condition is met. Always use a loop:  
+   ```go
+   cond.L.Lock()
+   for !conditionMet() { // Use a loop, NOT an if-statement
+       cond.Wait()
+   }
+   cond.L.Unlock()
+   ```  
+
+
+#### Real-World Use: Kubernetes Priority Queue  
+Kubernetes’ scheduler uses `sync.Cond` in its [priority queue](https://github.com/kubernetes/kubernetes/blob/master/pkg/scheduler/internal/queue/scheduling_queue.go) to coordinate pod scheduling:  
+- `Pop()` waits for the queue to have items (via `cond.Wait()`).  
+- `Add()` broadcasts to wake waiting goroutines when new pods are added.  
+- `Close()` broadcasts to avoid permanent blocking.  
+
+
+### 3. Go Memory Model: Visibility and Ordering  
+
+Concurrency introduces challenges like *stale data* (a goroutine reads an outdated value) and *instruction reordering* (CPU/compiler reorders code for performance). Go’s memory model defines **when a write to a variable is guaranteed to be visible to a read**.  
+
+
+#### The Problem: Stale Reads and Reordering  
+Without memory guarantees, this code might *not* print `"hello, world"`:  
+```go
+var a string
+var done bool
+
+func setup() {
+    a = "hello, world"
+    done = true
+}
+
+func main() {
+    go setup()
+    for !done { /* spin */ }
+    println(a) // Might print empty string!
+}
+```  
+- The CPU/compiler might reorder `a = ...` and `done = true`.  
+- `main` might never see `done = true` (cached in a CPU core).  
+
+
+#### Happens-Before: The Golden Rule  
+Go’s memory model uses the *happens-before* relationship to define visibility:  
+- If event **e1** *happens before* event **e2**, `e2` sees `e1`’s effects.  
+- If no happens-before relationship exists, `e1` and `e2` are *concurrent*—no visibility guarantees.  
+
+Key guarantees:  
+1. **Within a Goroutine**: Code runs in the order you write it (no visible reordering).  
+2. **Goroutine Creation**: The `go` statement happens before any code in the new goroutine.  
+3. **Channel Operations**:  
+   - A send on a channel happens before the corresponding receive completes.  
+   - For a buffered channel, the *n*th receive happens before the (*n*+buffer size)th send completes.  
+4. **Locks (`sync.Mutex`, `sync.RWMutex`)**:  
+   - An unlock happens before the next lock.  
+   - Read locks/unlocks follow ordered visibility rules.  
+5. **`sync.WaitGroup`**: A `Wait()` returns only after the counter reaches zero (all `Done()` calls happen before `Wait()` returns).  
+6. **`sync.Once`**: The function passed to `Do()` runs before any `Do()` call returns.  
+
+
+#### Applying the Memory Model  
+To fix the earlier example, use a channel to enforce happens-before:  
+```go
+var a string
+
+func setup() {
+    a = "hello, world"
+    ch <- struct{}{} // Send happens before receive
+}
+
+func main() {
+    ch := make(chan struct{})
+    go setup()
+    <-ch // Receive happens after send
+    println(a) // Guaranteed to print "hello, world"
+}
+```  
+The channel operation ensures `a = ...` happens before `println(a)`.  
+
+
+### Summary: Choose the Right Tool for the Job  
+
+- **`sync.Once`**: Use for one-time initialization (singletons, lazy loading).  
+- **`sync.Cond`**: Use for complex wait-notify patterns (e.g., multiple goroutines waiting on shared state).  
+- **Memory Model**: Understand *happens-before* to avoid subtle bugs in shared data access.  
+
+By mastering these primitives and the memory model, you’ll write robust, efficient concurrent Go code. Remember: always validate visibility and ordering—even if tests pass today, race conditions lurk in unguaranteed concurrency!

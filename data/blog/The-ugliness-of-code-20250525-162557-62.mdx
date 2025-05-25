@@ -1,0 +1,243 @@
+---
+title: "Taming Code Smells: Naming, Large Classes, and Effective Code Reviews"
+date: "2024-09-30"
+tags: ["Code Quality", "Refactoring", "Software Design", "Code Review"]
+series: "The Ugliness of Code"
+categories: "devops"
+summary: "Learn how to identify and fix three critical code smells—poor naming, large classes, and ineffective code reviews—to write maintainable, high-quality software. Explore refactoring techniques, design principles, and team practices for cleaner code."
+images:
+  [
+    '/static/images/banners/32.jpeg',
+  ]
+authors: ['default']
+---
+
+## Introduction: Why Code Smells Matter  
+Code smells are subtle symptoms of poor design or implementation that make software hard to understand, maintain, and extend. Left unaddressed, they snowball into technical debt. In this guide, we’ll tackle three critical code smells—**ambiguous naming**, **large classes**, and **ineffective code reviews**—and show you how to refactor them using industry - proven practices.  
+
+
+## 1. Naming Smells: When Names Fail to Communicate  
+Naming is one of the most challenging aspects of software development. Ignoring its importance leads to confusion. Let's analyze two common naming anti - patterns.  
+
+### Anti - Pattern 1: Vague or Overly Broad Names  
+Consider the following method:  
+```java
+public void processChapter(long chapterId) {
+  Chapter chapter = this.repository.findByChapterId(chapterId);
+  if (chapter == null) {
+    throw new IllegalArgumentException("Unknown chapter [" + chapterId + "]");  
+  }
+  
+  chapter.setTranslationState(TranslationState.TRANSLATING);
+  this.repository.save(chapter);
+}
+```  
+The name `processChapter` is too vague. What does "process" mean here? Does it update the translation status, modify the content, or do something else?  
+
+#### Fix: Name for Intent, Not Details  
+A good name should reveal *why* the code exists, not just *what* it does. In this case, the method initiates a translation workflow. So, rename it to `startTranslation`:  
+```java
+public void startTranslation(long chapterId) { // Clearly states the intent
+  Chapter chapter = this.repository.findByChapterId(chapterId);
+  if (chapter == null) {
+    throw new IllegalArgumentException("Unknown chapter [" + chapterId + "]"); 
+  }
+  
+  chapter.setTranslationState(TranslationState.TRANSLATING);
+  this.repository.save(chapter);
+}
+```  
+
+
+### Anti - Pattern 2: Technical Jargon in Business Code  
+Using implementation details (such as data structures or frameworks) in variable or function names ties your code to technology rather than business logic.  
+
+Here's an example with a technical name:  
+```java
+List&lt;Book&gt; bookList = service.getBooks(); // "List" is an implementation detail
+```  
+
+#### Fix: Use Business - Centric Names  
+Rename the variable to reflect *what* the data represents, not *how* it's stored:  
+```java
+List&lt;Book&gt; books = service.getBooks(); // "books" describes the business concept
+```  
+
+For framework - specific code (like code related to Redis), abstract the technology into a business model such as `Cache`:  
+```java
+// Before: Tightly coupled to Redis
+public Book getByIsbn(String isbn) {
+  Book cachedBook = redisBookStore.get(isbn);
+  if (cachedBook != null) {
+    return cachedBook;
+  }
+  
+  Book book = doGetByIsbn(isbn);
+  redisBookStore.put(isbn, book);
+  return book;
+}
+
+// After: Abstracted to "Cache" (technology - agnostic)
+public Book getByIsbn(String isbn) {
+  Book cachedBook = cache.get(isbn);
+  if (cachedBook != null) {
+    return cachedBook;
+  }
+  
+  Book book = doGetByIsbn(isbn);
+  cache.put(isbn, book);
+  return book;
+}
+```  
+
+
+### Pro Tip: Adopt a Team Vocabulary  
+Align names with business terminology. Create a shared glossary with product managers to ensure that everyone uses the same language. For example, in an approval workflow, rename `userId` to `reviewerUserId`:  
+```java
+// Before: Ambiguous "userId"
+public void approveChapter(long chapterId, long userId) { ... }
+
+// After: Clear "reviewerUserId"
+public void approveChapter(long chapterId, long reviewerUserId) { ... }
+```  
+
+
+## 2. Large Classes: When a Class Does Too Much  
+A "large class" overwhelms developers with an excessive number of fields, methods, or responsibilities. Let's explore the reasons for their existence and how to split them.  
+
+### Why Large Classes Exist  
+There are two main causes:  
+1. **Unclear Responsibilities** (violating the Single Responsibility Principle)  
+2. **Ungrouped Fields** (mixing unrelated data)  
+
+
+### Case Study: The Bloated `User` Class  
+Imagine a `User` class filled with fields for multiple roles (regular user, author, editor):  
+```java
+public class User {
+  private long userId;
+  private String name;
+  private String nickname;
+  private String email;
+  private String phoneNumber;
+  private AuthorType authorType;
+  private ReviewStatus authorReviewStatus;
+  private EditorType editorType;
+  ... // Dozens more fields
+}
+```  
+
+#### Problem: Mixed Responsibilities  
+- Regular users don't need `authorType` or `editorType`.  
+- Authors don't need `editorType`, and vice versa.  
+This violates the *Single Responsibility Principle*: a class should change for only one reason.  
+
+
+### Fix 1: Split by Responsibility  
+Break the `User` class into specialized classes for distinct roles:  
+```java
+// Core user info (shared by all roles)
+public class User {
+  private long userId;
+  private String name;
+  private String nickname;
+  private Contact contact; // Delegate contact details
+  ...
+}
+
+// Author - specific data
+public class Author {
+  private long userId; // Links to User
+  private AuthorType authorType;
+  private ReviewStatus authorReviewStatus;
+  ...
+}
+
+// Editor - specific data
+public class Editor {
+  private long userId; // Links to User
+  private EditorType editorType;
+  ...
+}
+
+// Grouped contact details
+public class Contact {
+  private String email;
+  private String phoneNumber;
+  ...
+}
+```  
+
+
+### Fix 2: Group Related Fields  
+Even after splitting roles, fields like `email` and `phoneNumber` belong together (as contact info). Encapsulate them in a `Contact` class, as shown above.  
+
+
+### Key Insight: Design > Just “Splitting”  
+Refactoring large classes isn't just about reducing the line count. It's about applying design principles (such as the Single Responsibility Principle) to model real - world concepts. Tools like packages and namespaces help organize small classes into coherent modules.  
+
+
+## 3. Code Reviews: Turning Feedback into Quality  
+Code reviews (CRs) are more than just "checking for bugs". They are a *communication pipeline* for sharing knowledge, catching issues early, and building team alignment.  
+
+
+### CRs as a Feedback Loop  
+Effective CRs focus on three goals:  
+1. **Expose Issues** (implementation flaws, algorithm inefficiencies, code smells)  
+2. **Review Frequently** (small, frequent reviews are better than big - bang reviews)  
+3. **Share Knowledge** (spread expertise across the team)  
+
+
+### What to Look For in Reviews  
+#### 1. Implementation Correctness  
+Does the code handle edge cases? For example, a batch - processing API that fails to retry failed requests:  
+```java
+// Flawed: No retry for failed requests
+public void processBatch(List&lt;Request&gt; requests) {
+  for (Request req : requests) {
+    externalService.submit(req); // No error handling!
+  }
+}
+```  
+**Fix:** Add retry logic or a fallback mechanism.  
+
+
+#### 2. Algorithm Efficiency  
+Are there hidden inefficiencies? For example, a loop that triggers N database queries (instead of 1):  
+```java
+// Inefficient: N database calls
+for (User user : users) {
+  db.updateUser(user); // One call per user
+}
+```  
+**Fix:** Batch the updates into a single query.  
+
+
+#### 3. Code Smells  
+Do methods or classes show signs of bloat, vague names, or duplicated logic? Use the smells we've discussed as a checklist.  
+
+
+### Review Frequency: The Sooner, The Better  
+Long review cycles mean more code to fix. Instead:  
+- Review *small, incremental changes* daily.  
+- For extreme cases, use **pair programming** (two developers coding together). Pairing improves quality and mentors junior developers through "live" feedback.  
+
+
+## Putting It All Together: A Code Quality Cycle  
+Refactoring smells isn't a one - time task. It's a cycle:  
+
+```mermaid
+flowchart LR
+    A[Identify Smells&lt;br /&gt;Naming, Large Classes, Etc.] --> B[Refactor&lt;br /&gt;Split Classes, Rename, Fix Logic]
+    B --> C[Review&lt;br /&gt;Check Correctness, Efficiency, Design]
+    C --> D[Iterate&lt;br /&gt;Repeat for New Changes]
+```  
+
+
+## Final Takeaway  
+Clean code doesn't happen by accident. It's the result of deliberate practice:  
+- **Name for intent** (use business language, not technical jargon).  
+- **Keep classes small** (split responsibilities, group related data).  
+- **Review early and often** (use CRs to catch issues and share knowledge).  
+
+Remember: Code is read more often than it's written. Invest in quality today to save hours of debugging tomorrow.

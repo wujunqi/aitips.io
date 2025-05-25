@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { allBlogs } from 'contentlayer/generated'
 import { Container } from '~/components/ui/container'
-import { SectionTitle } from '~/components/ui/section-title'
+import { PageHeader } from '~/components/ui/page-header'
 import { sortPosts } from '~/utils/misc'
 
 export const metadata = {
@@ -38,12 +38,10 @@ export default function SeriesPage() {
   return (
     <Container>
       <div className="space-y-4 divide-y divide-gray-200 dark:divide-gray-700">
-        <SectionTitle>Tutorial Series</SectionTitle>
-        <div className="space-y-2 pb-8 pt-6 md:space-y-5">
-          <p className="text-lg leading-7 text-gray-500 dark:text-gray-400">
-            Tutorials and articles organized by series
-          </p>
-        </div>
+        <PageHeader 
+          title="Tutorial Series"
+          description="Tutorials and articles organized by series"
+        />
         <div className="space-y-10 pt-10">
           {seriesList.length > 0 ? (
             <div className="grid gap-6 sm:grid-cols-2 md:grid-cols-3">
@@ -71,4 +69,4 @@ export default function SeriesPage() {
       </div>
     </Container>
   )
-}
+} 

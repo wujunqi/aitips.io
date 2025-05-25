@@ -1,0 +1,330 @@
+---
+title: "Mastering Software Design: Testability, Coding Standards, and Domain Modeling"
+date: "2025-05-25"
+tags: ["Software Design", "Testability", "Coding Standards", "DDD", "Java"]
+series: "The Beauty of Software Design"
+categories: "backend"
+summary: "This article explores key software design concepts—testable code practices, coding standards for readability, and domain modeling with anemic vs. rich models—through practical examples and anti-patterns analysis."
+images: ["/static/images/banners/82.jpeg"]
+authors: ["default"]
+---
+
+# Mastering Software Design: Testability, Coding Standards, and Domain Modeling
+
+In software development, writing code that’s **maintainable**, **testable**, and **scalable** requires mastering foundational design principles. This guide dives into three critical areas: *code testability*, *coding standards for readability*, and *domain modeling patterns* (anemic vs. rich models). We’ll use real-world examples and anti-pattern analysis to turn theory into practice.
+
+
+## Part 1: Building Testable Code
+
+Testability measures how easily you can write unit tests for your code. Code that’s hard to test often signals poor design. Let’s break down testability with a practical example.
+
+
+### Example: Refactoring a Transaction System  
+Imagine an e-commerce transaction system where a `Transaction` class handles payment transfers, relying on external services like `RedisDistributedLock` (a singleton for concurrency) and `WalletRpcService` (an RPC call for money movement).  
+
+
+#### Problem: Tight Coupling to External Systems  
+The original `Transaction.execute()` method has issues:  
+- Depends on external services (Redis, RPC) that are slow, unreliable, or uncontrollable in tests.  
+- Uses singletons (`RedisDistributedLock`) and hardcoded service instantiation (`new WalletRpcService()`), making mocking impossible.  
+
+
+### Refactoring for Testability  
+We use **dependency injection** and **mocking** to decouple external dependencies.  
+
+
+#### 1. Inject Dependencies (WalletRpcService)  
+Instead of creating `WalletRpcService` inside `execute()`, inject it via a setter:  
+```java
+public class Transaction {
+  private WalletRpcService walletRpcService; // Injected dependency
+
+  public void setWalletRpcService(WalletRpcService walletRpcService) {
+    this.walletRpcService = walletRpcService;
+  }
+
+  public boolean execute() {
+    // Use injected walletRpcService instead of `new WalletRpcService()`
+  }
+}
+```  
+
+In tests, mock `WalletRpcService` to control its behavior:  
+```java
+public class MockWalletRpcServiceOne extends WalletRpcService {
+  @Override
+  public String moveMoney(Long id, Long fromUserId, Long toUserId, Double amount) {
+    return "mock-transaction-id"; // Force a success response
+  }
+}
+
+// Test case
+@Test
+public void testExecute_Success() {
+  Transaction transaction = new Transaction(...);
+  transaction.setWalletRpcService(new MockWalletRpcServiceOne());
+  assertTrue(transaction.execute());
+}
+```  
+
+
+#### 2. Encapsulate Singletons (RedisDistributedLock)  
+Singletons like `RedisDistributedLock` can’t be mocked directly. Wrap them in a testable interface:  
+```java
+public class TransactionLock {
+  public boolean lock(String id) {
+    return RedisDistributedLock.getSingletonInstance().lockTransaction(id);
+  }
+
+  public void unlock(String id) {
+    RedisDistributedLock.getSingletonInstance().unlockTransaction(id);
+  }
+}
+
+// Inject TransactionLock into Transaction
+public class Transaction {
+  private TransactionLock lock;
+
+  public void setTransactionLock(TransactionLock lock) {
+    this.lock = lock;
+  }
+
+  public boolean execute() {
+    boolean isLocked = lock.lock(id); // Use injected lock
+    // ...
+  }
+}
+```  
+
+In tests, mock `TransactionLock` to bypass Redis:  
+```java
+@Test
+public void testExecute_LockSuccess() {
+  TransactionLock mockLock = new TransactionLock() {
+    @Override public boolean lock(String id) { return true; }
+    @Override public void unlock(String id) { /* No-op */ }
+  };
+
+  Transaction transaction = new Transaction(...);
+  transaction.setTransactionLock(mockLock);
+  assertTrue(transaction.execute());
+}
+```  
+
+
+#### 3. Handle Time-Dependent Logic  
+Code relying on `System.currentTimeMillis()` (e.g., “transaction expired after 14 days”) is untestable because time can’t be controlled. Refactor into a testable method:  
+```java
+public class Transaction {
+  protected boolean isExpired() {
+    long now = System.currentTimeMillis();
+    return now - createTimestamp > 14 * 24 * 60 * 60 * 1000; // 14 days
+  }
+
+  public boolean execute() {
+    if (isExpired()) {
+      status = STATUS.EXPIRED;
+      return false;
+    }
+    // ...
+  }
+}
+```  
+
+In tests, override `isExpired()` to simulate expiration:  
+```java
+@Test
+public void testExecute_Expired() {
+  Transaction transaction = new Transaction(...) {
+    @Override protected boolean isExpired() { return true; }
+  };
+  assertFalse(transaction.execute());
+  assertEquals(STATUS.EXPIRED, transaction.getStatus());
+}
+```  
+
+
+### Common Anti-Patterns (Hard-to-Test Code)  
+Avoid these patterns that cripple testability:  
+
+1. **Uncertain Behavior**: Code relying on time, randomness, or external state (e.g., `System.currentTimeMillis()`, `Math.random()`).  
+2. **Global Variables/Static State**: Shared state (e.g., static variables) causes test interference.  
+3. **Overuse of Static Methods**: Hard to mock (unless they’re simple utilities like `Math.abs()`).  
+4. **Complex Inheritance**: Deep inheritance hierarchies require mocking parent dependencies, which scales poorly.  
+5. **High Coupling**: Classes depend on dozens of external components, requiring excessive mocks.  
+
+
+## Part 2: Coding Standards for Readability  
+
+Clean code starts with clear **naming** and **comments**. Let’s break down best practices.  
+
+
+### Naming Conventions  
+Good names make code self-documenting. Follow these rules:  
+
+- **Length**: As short as possible, as long as needed. Use abbreviations for common terms (`sec` for *second*, `str` for *string*).  
+- **Context**: Leverage class/method context to simplify names. For a `User` class, use `name` instead of `userName`.  
+- **Readable & Searchable**: Avoid obscure words (e.g., prefer `inkstone` over `plateaux`). Align with project conventions (e.g., `selectUser()` vs `queryUser()`).  
+- **Interfaces/Abstract Classes**: Two styles:  
+  - `IUserService` (interface) + `UserService` (implementation)  
+  - `UserService` (interface) + `UserServiceImpl` (implementation)  
+  Choose one and standardize.  
+
+
+### Commenting Best Practices  
+Comments complement names by explaining *what*, *why*, and *how*:  
+
+- **Class Comments**: Explain the class’s purpose, design intent, and usage.  
+  ```java
+  /**
+   * (What) Manages dependency injection for application components.
+   * (Why) Lightweight alternative to frameworks like Spring.
+   * (How) Resolves dependencies from config, SPI, or defaults.
+   */
+  public class ComponentFactory { /* ... */ }
+  ```  
+
+- **Method/Function Comments**: Clarify complex logic or non-obvious behavior.  
+- **Inline Comments**: Use sparingly for dense logic (e.g., validating password rules).  
+
+
+## Part 3: Domain Modeling with Anemic vs. Rich Models  
+
+Domain modeling shapes how you structure business logic. Let’s compare two approaches using a **wallet system** (supports recharge, payment, withdrawal, and balance checks).  
+
+
+### Wallet System Requirements  
+- **Recharge**: Add funds to a virtual wallet.  
+- **Payment**: Transfer funds from a user’s wallet to a merchant’s wallet.  
+- **Withdrawal**: Transfer funds from a virtual wallet to a bank account.  
+
+
+### Anemic Model (Traditional 3-Tier Architecture)  
+In this approach, business logic lives in services, while data objects (BO/Entity) are “anemic” (no behavior, only getters/setters).  
+
+#### Code Structure:  
+- `VirtualWalletController`: Exposes REST endpoints.  
+- `VirtualWalletService`: Contains all business logic (recharge, payment, withdrawal).  
+- `VirtualWalletBo`: Anemic data object (holds `balance`, `id`, etc.).  
+
+```java
+public class VirtualWalletService {
+  private VirtualWalletRepository walletRepo;
+  private TransactionRepository transactionRepo;
+
+  @Transactional
+  public void recharge(Long walletId, BigDecimal amount) {
+    VirtualWalletBo wallet = walletRepo.findById(walletId);
+    wallet.setBalance(wallet.getBalance().add(amount));
+    walletRepo.save(wallet);
+    transactionRepo.recordRecharge(walletId, amount);
+  }
+
+  @Transactional
+  public void pay(Long fromWalletId, Long toWalletId, BigDecimal amount) {
+    VirtualWalletBo fromWallet = walletRepo.findById(fromWalletId);
+    if (fromWallet.getBalance().compareTo(amount) < 0) {
+      throw new InsufficientFundsException();
+    }
+    fromWallet.setBalance(fromWallet.getBalance().subtract(amount));
+    walletRepo.save(fromWallet);
+
+    VirtualWalletBo toWallet = walletRepo.findById(toWalletId);
+    toWallet.setBalance(toWallet.getBalance().add(amount));
+    walletRepo.save(toWallet);
+
+    transactionRepo.recordPayment(fromWalletId, toWalletId, amount);
+  }
+}
+```  
+
+
+### Rich Domain Model (DDD-Inspired)  
+Here, business logic moves into **domain objects** (e.g., `VirtualWallet`), which encapsulate state *and* behavior. Services handle cross-domain logic and infrastructure interactions.  
+
+#### Code Structure:  
+- `VirtualWallet` (rich domain model): Contains methods like `recharge()`, `pay()`, and balance checks.  
+- `VirtualWalletService`: Coordinates domain objects and repositories.  
+
+```java
+public class VirtualWallet {
+  private Long id;
+  private BigDecimal balance = BigDecimal.ZERO;
+
+  public VirtualWallet(Long id) {
+    this.id = id;
+  }
+
+  public void recharge(BigDecimal amount) {
+    if (amount.compareTo(BigDecimal.ZERO) < 0) {
+      throw new InvalidAmountException();
+    }
+    balance = balance.add(amount);
+  }
+
+  public void pay(VirtualWallet toWallet, BigDecimal amount) {
+    if (balance.compareTo(amount) < 0) {
+      throw new InsufficientFundsException();
+    }
+    balance = balance.subtract(amount);
+    toWallet.recharge(amount); // Encapsulate payment logic
+  }
+
+  public BigDecimal getBalance() {
+    return balance;
+  }
+}
+
+public class VirtualWalletService {
+  private VirtualWalletRepository walletRepo;
+  private TransactionRepository transactionRepo;
+
+  @Transactional
+  public void recharge(Long walletId, BigDecimal amount) {
+    VirtualWallet wallet = walletRepo.findById(walletId);
+    wallet.recharge(amount);
+    walletRepo.save(wallet);
+    transactionRepo.recordRecharge(walletId, amount);
+  }
+
+  @Transactional
+  public void pay(Long fromWalletId, Long toWalletId, BigDecimal amount) {
+    VirtualWallet fromWallet = walletRepo.findById(fromWalletId);
+    VirtualWallet toWallet = walletRepo.findById(toWalletId);
+    fromWallet.pay(toWallet, amount); // Delegate to domain model
+    walletRepo.save(fromWallet);
+    walletRepo.save(toWallet);
+    transactionRepo.recordPayment(fromWalletId, toWalletId, amount);
+  }
+}
+```  
+
+
+### When to Use Each Model?  
+- **Anemic Model**: Simple applications with minimal business logic. Prioritizes speed over encapsulation.  
+- **Rich Domain Model**: Complex systems with nuanced business rules (e.g., fraud detection, dynamic pricing). Uses DDD to centralize logic in domain objects.  
+
+
+## Key Takeaways  
+
+1. **Testability** is a litmus test for good design. Use dependency injection, mocking, and encapsulation to isolate external dependencies.  
+2. **Coding Standards** (naming, comments) make code self-explanatory. Prioritize clarity over brevity, and standardize conventions.  
+3. **Domain Modeling** depends on complexity: use anemic models for simplicity, and rich models (DDD) for complex business rules.  
+
+
+By mastering these concepts, you’ll write code that’s easier to test, maintain, and extend—no matter the project’s scale.  
+
+```mermaid
+flowchart TB
+    A[Testable Code] --> B[Dependency Injection]
+    A --> C[Mocking]
+    A --> D[Anti-Patterns]
+    E[Coding Standards] --> F[Naming]
+    E --> G[Comments]
+    H[Domain Modeling] --> I[Anemic Model]
+    H --> J[Rich Model]
+    A --> E
+    A --> H
+```
+
+Remember: Great software design is a journey, not a destination. Refine your skills with every line of code!

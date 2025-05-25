@@ -1,0 +1,295 @@
+---
+title: "Testing in Practice: REST Services, BDD, and Collaborative QA"
+date: "2024-09-25"
+tags: ["Spring Boot", "Testing", "BDD", "REST", "Collaboration"]
+series: "Programmer's Testing Guide"
+categories: "testing"
+summary: "Learn how to test REST services with Spring Boot, adopt BDD for business-aligned tests, and collaborate with QA engineers to build robust software."
+images:
+  [
+    "/static/images/banners/100.jpeg",
+  ]
+authors: ["default"]
+---
+
+# Testing in Practice: REST Services, BDD, and Collaborative QA  
+
+Testing is the backbone of reliable software, but implementing it effectively requires adapting to different scenarios, tools, and team dynamics. In this guide, we’ll merge three key perspectives on testing: **building testable REST services with Spring Boot**, **adopting Behavior-Driven Development (BDD) for business-centric validation**, and **collaborating with QA engineers to close testing gaps**. Let’s dive in.  
+
+
+## Part 1: Building a Tested REST Service with Spring Boot  
+
+Many backend projects start as simple CLI tools but evolve into services. Let’s transform a Todo CLI app into a RESTful service while keeping tests at the core.  
+
+
+### 1.1 From CLI to REST: Preserve Business Logic  
+The Todo app’s **business core** (adding items, marking done) is already isolated—this is good software design! We won’t rewrite business logic. Instead, we’ll:  
+- Add a database-backed data layer.  
+- Expose REST endpoints.  
+
+This separation lets us focus on testing new components (database, API) without reinventing logic.  
+
+```mermaid
+flowchart LR
+    A[CLI Todo Application] --> B[Isolate Business Core]
+    B --> C[Implement Database Repository&lt;br /&gt;Spring Data JPA + MySQL]
+    C --> D[Expose REST API&lt;br /&gt;Spring Boot + MockMvc Testing]
+```  
+
+
+### 1.2 Data Access with Spring Data JPA  
+Most real-world apps use databases, so we replace file-based storage with MySQL and Spring Data JPA.  
+
+#### Database Migration with Flyway  
+First, define the `todo_items` table:  
+```sql
+CREATE TABLE todo_items (
+    id INT AUTO_INCREMENT,
+    content VARCHAR(255) NOT NULL,
+    done TINYINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+```  
+Flyway manages migrations. Place this SQL in `src/main/resources/db/migration` and run:  
+```bash
+./gradlew flywayMigrate
+```  
+
+#### Entity and Repository  
+Map the table to a JPA entity:  
+```java
+@Entity
+@Table(name = "todo_items")
+public class TodoItem {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long index;
+    private String content;
+    private boolean done;
+    // Getters and setters omitted for brevity
+}
+```  
+
+Spring Data JPA generates repository implementations for us. Define the interface:  
+```java
+public interface TodoItemRepository extends Repository&lt;TodoItem, Long&gt; {
+    TodoItem save(TodoItem item);
+    Iterable&lt;TodoItem&gt; findAll();
+}
+```  
+
+
+### 1.3 Testing Database Interactions  
+Database tests blend unit and integration testing. Use `@DataJpaTest` to auto-configure JPA and roll back transactions after tests (no dirty data!):  
+
+```java
+@ExtendWith(SpringExtension.class)
+@DataJpaTest
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@TestPropertySource("classpath:test.properties")
+public class TodoItemRepositoryTest {
+    @Autowired
+    private TodoItemRepository repository;
+
+    @Test
+    public void shouldFindNoItemsWhenEmpty() {
+        Iterable&lt;TodoItem&gt; items = repository.findAll();
+        assertThat(items).hasSize(0);
+    }
+}
+```  
+
+
+### 1.4 Designing and Testing RESTful APIs  
+REST endpoints must be tested as a cohesive system. We use `@SpringBootTest` + `MockMvc` to simulate HTTP requests without a live server.  
+
+
+#### API Design  
+Expose three operations:  
+- `POST /todo-items`: Create a new item.  
+- `PUT /todo-items/{index}`: Mark an item as done.  
+- `GET /todo-items?all=true`: List items (filter by `done` status).  
+
+
+#### Integration Testing with MockMvc  
+Test the `POST` endpoint:  
+
+```java
+@SpringBootTest
+@AutoConfigureMockMvc
+@Transactional // Rolls back data after test execution
+public class TodoItemResourceTest {
+    @Autowired
+    private MockMvc mockMvc;
+    @Autowired
+    private TodoItemRepository repository;
+
+    @Test
+    public void shouldCreateTodoItem() throws Exception {
+        String requestBody = "{\"content\": \"Buy milk\"}";
+        mockMvc.perform(
+                MockMvcRequestBuilders.post("/todo-items")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody)
+        ).andExpect(status().isCreated());
+        
+        assertThat(repository.findAll())
+                .anyMatch(item -> item.getContent().equals("Buy milk"));
+    }
+}
+```  
+
+
+#### Implementing the API  
+The `@RestController` acts as an *anti-corruption layer*, converting HTTP requests to domain objects:  
+
+```java
+@RestController
+@RequestMapping("/todo-items")
+public class TodoItemResource {
+    private final TodoItemService service;
+
+    @Autowired
+    public TodoItemResource(TodoItemService service) {
+        this.service = service;
+    }
+
+    @PostMapping
+    public ResponseEntity&lt;Void&gt; addTodoItem(@RequestBody AddTodoItemRequest request) {
+        if (request.getContent() == null || request.getContent().isEmpty()) {
+            return ResponseEntity.badRequest().build();
+        }
+        TodoParameter param = TodoParameter.of(request.getContent());
+        TodoItem item = service.addTodoItem(param);
+        URI location = ServletUriComponentsBuilder
+                .fromCurrentRequest()
+                .path("/{id}")
+                .buildAndExpand(item.getIndex())
+                .toUri();
+        return ResponseEntity.created(location).build();
+    }
+}
+
+// Request DTO (Anti-corruption layer)
+public class AddTodoItemRequest {
+    private String content;
+
+    @JsonCreator
+    public AddTodoItemRequest(@JsonProperty("content") String content) {
+        this.content = content;
+    }
+
+    public String getContent() {
+        return content;
+    }
+}
+```  
+
+
+## Part 2: Behavior-Driven Development (BDD) for Business-Centric Testing  
+
+Unit tests focus on code; BDD focuses on *business behavior*. Let’s use Cucumber to write tests that non-technical stakeholders can understand.  
+
+
+### 2.1 What is BDD?  
+BDD uses a human-readable syntax (Gherkin) to define *“Given-When-Then”* scenarios:  
+
+```gherkin
+Scenario: List all Todo items
+  Given a Todo item "Buy milk" is added
+  And a Todo item "Read book" is added
+  When I list all Todo items
+  Then I see "Buy milk" and "Read book"
+```  
+
+- **Given**: Setup preconditions.  
+- **When**: Perform an action.  
+- **Then**: Verify outcomes.  
+
+```mermaid
+flowchart TB
+    G[Given: Preconditions] --> W[When: Action]
+    W --> T[Then: Assertion]
+    T --> G2[Reusable Step Definitions]
+```  
+
+
+### 2.2 Implementing BDD with Cucumber  
+Cucumber ties Gherkin scenarios to code via *step definitions*.  
+
+#### Step Definition for “Given a Todo item is added”  
+```java
+public class TodoSteps {
+    private final RestTemplate restTemplate = new RestTemplate();
+    private List&lt;TodoItem&gt; responses;
+
+    @Given("a Todo item {string} is added")
+    public void addTodoItem(String content) {
+        AddTodoItemRequest request = new AddTodoItemRequest(content);
+        restTemplate.postForEntity("http://localhost:8080/todo-items", request, Void.class);
+    }
+
+    @When("I list all Todo items")
+    public void listTodoItems() {
+        ResponseEntity&lt;TodoItem[]&gt; response = restTemplate.getForEntity(
+                "http://localhost:8080/todo-items?all=true", TodoItem[].class);
+        responses = Arrays.asList(Objects.requireNonNull(response.getBody()));
+    }
+
+    @Then("I see {string} and {string}")
+    public void verifyItems(String item1, String item2) {
+        assertThat(responses).extracting(TodoItem::getContent)
+                .containsExactlyInAnyOrder(item1, item2);
+    }
+}
+```  
+
+
+### 2.3 BDD Best Practices  
+- **Write scenarios in business language**, not technical terms. For example, “user logs in” vs “POST /login with credentials”.  
+- **Reuse steps** across scenarios to avoid duplication.  
+- **Model complex flows** (e.g., Page Objects for UI tests, domain models for backend) to hide implementation details.  
+
+
+## Part 3: Collaborative Testing: Developers and QA Engineers  
+
+Developers and QA have different superpowers—combine them to build better software.  
+
+
+### 3.1 Different Perspectives, Same Goal  
+- **Developers** (white-box testing): Focus on *how* code works (unit/integration tests).  
+- **QA Engineers** (black-box testing): Focus on *how users interact* with the system (exploratory testing, edge cases).  
+
+QA often uncovers scenarios developers miss (e.g., empty requests, malformed input).  
+
+
+### 3.2 Learn from QA: Think Like a User  
+QA’s superpower is **business context** and **edge case creativity**. Adopt their mindset:  
+- Use *acceptance criteria* as test blueprints.  
+- Test *invalid inputs* (empty strings, oversized data) and *unhappy paths* (e.g., network failures).  
+
+
+### 3.3 Close the Feedback Loop  
+- QA shares test scenarios with developers.  
+- Developers codify new scenarios into automated tests.  
+- Repeat: QA finds new edge cases → developers automate → software becomes more robust.  
+
+
+## Final Thoughts  
+
+Testing is not a one-person job—it’s a team sport. By:  
+- Building testable systems (like our Spring Boot REST service),  
+- Using BDD to align tests with business goals,  
+- Collaborating with QA to cover blind spots,  
+
+you’ll create software that’s resilient, maintainable, and trusted by users. Remember: *Testing is an investment, not a cost.*  
+
+
+### Key Takeaways  
+1. **Isolate business logic** to reuse it across architectures (CLI → REST).  
+2. **BDD bridges business and tech** with human-readable scenarios.  
+3. **Developers + QA = stronger testing** (leverage different perspectives).  
+
+For deeper dives, explore *Specification by Example*, *Page Object patterns*, or books like *The Art of Software Testing*.  
+
+Now go write tests that make your future self thank you!

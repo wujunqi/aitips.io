@@ -1,0 +1,207 @@
+---
+title: "Scaling High-Concurrency Systems: Performance, Load Balancing, and Feed Architecture Patterns"
+date: "2025-05-25"
+tags: ["backend", "scalability", "performance", "load-balancing", "system-design"]
+series: "40 Questions about High Concurrent System Design"
+categories: "backend"
+summary: "Explore key strategies for building high-concurrency systems: performance optimization principles, load balancing architectures, and feed system patterns (pull, hybrid push-pull). Learn how to balance scalability, latency, and cost."
+images:
+  [
+    "/static/images/banners/52.jpeg",
+  ]
+authors: ["default"]
+---
+
+### Introduction to High-Concurrency System Design  
+Modern internet systems must handle massive user traffic while ensuring **low latency**, **high availability**, and **scalability**. This guide integrates three critical perspectives—*performance optimization*, *load balancing*, and *feed system architecture*—to help you design robust, scalable systems.  
+
+
+### Part 1: Performance Optimization for High Concurrency  
+Performance is the backbone of user experience. Let’s break down how to optimize systems under heavy load.  
+
+#### 1.1 Principles of Performance Optimization  
+- **Problem-Driven**: Avoid premature optimization. Focus on bottlenecks identified by real-world metrics.  
+- **80/20 Rule**: Resolve 80% of issues with 20% effort by targeting critical bottlenecks.  
+- **Data-Driven**: Use metrics (response time, throughput) to measure progress.  
+- **Continuous Iteration**: Performance degrades over time; iterate to address new bottlenecks.  
+
+
+#### 1.2 Key Metrics for Performance  
+To quantify performance, track:  
+- **Response Time Percentiles** (e.g., 95th, 99th percentile): Shows slow requests’ impact. A 99th percentile of 10ms means 99% of requests finish in ≤10ms.  
+- **Throughput**: Requests processed per second (inversely related to response time).  
+- **Availability**: Uptime (e.g., 99.999% for “five nines” reliability).  
+
+For user experience:  
+- &lt;200ms: “Instant” feel.  
+- &lt;1s: Acceptable latency; >1s risks user drop-off.  
+
+
+#### 1.3 Optimization Strategies  
+Two core approaches:  
+
+##### 1.3.1 Increase Parallel Processing Capacity  
+Use *Amdahl’s Law* to model speedup from parallelization:  
+```math
+\text{Speedup} = \frac{1}{(1 - p) + \frac{p}{s}}
+```  
+- \( p \): Parallelizable work percentage.  
+- \( s \): Number of parallel processes.  
+
+Example: A system with 80% parallel work (\( p=0.8 \)) and 4 cores (\( s=4 \)) yields a speedup of \( 1/(0.2 + 0.8/4) = 2.5 \times \).  
+
+*Beware the “inflection point”*: Too many parallel processes cause resource contention, reducing throughput (see Mermaid for inflection model).  
+
+```mermaid
+flowchart LR
+    A[Light Load&lt;br /&gt;Linear Throughput] --> B[Heavy Load&lt;br /&gt;Throughput Peaks]
+    B --> C[Inflection Zone&lt;br /&gt;Throughput Drops, Latency Spikes]
+```  
+
+
+##### 1.3.2 Reduce Single-Task Latency  
+Optimize based on system type:  
+- **CPU-Bound**: Use efficient algorithms (e.g., faster hashing) or profile with tools like `perf` (Linux) to target hot code paths.  
+- **IO-Bound** (most web systems):  
+  - *Database*: Add indexes, avoid full-table scans, use caching (Redis).  
+  - *Network*: Tune TCP/IP, reduce packet loss, or use HTTP/2.  
+  - *Tools*: Linux `ss`, `iostat`, or language-specific profilers (e.g., Java Mission Control).  
+
+
+### Part 2: Load Balancing for Scalability  
+Load balancers distribute traffic to prevent overload. Let’s explore types, strategies, and health checks.  
+
+
+#### 2.1 Load Balancer Categories  
+Two primary models:  
+
+##### 2.1.1 Proxy-Based Load Balancers  
+Act as a traffic gateway. Popular tools:  
+- **LVS (Layer 4)**: Operates at the transport layer (TCP/UDP). High throughput but limited to IP/port routing.  
+- **Nginx (Layer 7)**: Operates at the application layer (HTTP). Flexible URL/routing rules but lower throughput than LVS.  
+
+*Common Architecture*: LVS → Nginx → Application Servers (for large-scale deployments). For smaller systems, Nginx alone suffices.  
+
+```mermaid
+flowchart TB
+    Client --> LVS[Layer 4: LVS&lt;br /&gt;Distributes to Nginx Nodes]
+    LVS --> Nginx1[Layer 7: Nginx&lt;br /&gt;Distributes to App Servers]
+    LVS --> Nginx2[Layer 7: Nginx&lt;br /&gt;Distributes to App Servers]
+    Nginx1 --> App1[App Server]
+    Nginx1 --> App2[App Server]
+    Nginx2 --> App3[App Server]
+    Nginx2 --> App4[App Server]
+```  
+
+
+##### 2.1.2 Client-Side Load Balancers  
+Embedded in RPC clients (e.g., gRPC, Dubbo). Works with service registries (e.g., Consul, Eureka) to:  
+1. Fetch active service instances.  
+2. Select a target using built-in strategies (e.g., round-robin, least active connections).  
+
+
+#### 2.2 Load Balancing Strategies  
+Choose based on goals:  
+
+- **Static Strategies** (no node health awareness):  
+  - *Round-Robin*: Cycle through nodes evenly.  
+  - *Weighted Round-Robin*: Prioritize powerful nodes (e.g., 8-core servers get 2x traffic).  
+
+- **Dynamic Strategies** (node health awareness):  
+  - *Least Active Connections* (Dubbo): Route to nodes with the fewest active requests.  
+  - *Weighted Response Time* (Ribbon): Prioritize nodes with faster response times.  
+
+
+#### 2.3 Node Health Checks  
+Ensure traffic only routes to healthy nodes:  
+
+- **Nginx + `nginx_upstream_check_module`**:  
+  Probe a `/health` endpoint to detect failures. Example config:  
+  ```nginx
+  upstream app_servers {
+      server 192.168.1.1:8080;
+      server 192.168.1.2:8080;
+      check interval=3000 rise=2 fall=5 timeout=1000 type=http;
+      check_http_send "GET /health HTTP/1.0\r\n\r\n";
+      check_http_expect_alive http_2xx;
+  }
+  ```  
+  - `rise=2`: Mark node healthy after 2 successful probes.  
+  - `fall=5`: Mark node unhealthy after 5 failed probes.  
+
+- **Graceful Shutdown**:  
+  1. Set `/health` to return 500 during shutdown.  
+  2. Wait for Nginx to remove the node from rotation.  
+  3. Drain remaining requests before stopping.  
+
+
+### Part 3: Feed System Architecture Patterns  
+Social platforms (like Twitter) face extreme scaling challenges. Let’s examine *pull*, *push*, and *hybrid* feed architectures.  
+
+
+#### 3.1 The Problem with Push-Based Feeds  
+In a *push model*, an influencer’s post is copied to all followers’ inboxes. For a user with 10M followers, this means 10M writes—causing:  
+- **Latency**: Slow post propagation.  
+- **Storage Bloat**: Duplicate data across inboxes.  
+
+
+#### 3.2 Pull-Based Feeds: Aggregate on Demand  
+In a *pull model*, feeds are generated by aggregating posts from followed users’ *outboxes* (no precomputed inboxes).  
+
+**Example Workflow**:  
+1. User B posts:  
+   ```sql
+   INSERT INTO outbox (user_id, feed_id, create_time) 
+   VALUES ("B", "feed123", NOW()); -- Write to B’s outbox
+   ```  
+2. User A fetches their feed:  
+   ```sql
+   SELECT feed_id 
+   FROM outbox 
+   WHERE user_id IN (SELECT user_id FROM followers WHERE fan_id = "A") 
+   ORDER BY create_time DESC; -- Aggregate followed outboxes
+   ```  
+
+**Advantages**:  
+- No duplicate data (storage savings).  
+- No fanout latency for influencers.  
+- Easy feature additions (e.g., group feeds: aggregate a subset of outboxes).  
+
+**Challenges**:  
+- *Aggregation Cost*: Fetching 2000 followed users’ outboxes takes time.  
+- *Cache Bandwidth*: High read traffic strains cache nodes.  
+
+
+#### 3.3 Optimizing Pull-Based Feeds  
+Use **caching** and **parallelization**:  
+- Cache only *recent posts* (e.g., last 5 days, since 97% of users view recent content).  
+- Deploy 6 cache replicas to parallelize reads.  
+- Use cache replicas to reduce bandwidth (e.g., 4 replicas cut primary cache load by 60%).  
+
+
+#### 3.4 Hybrid Push-Pull: Balance Freshness and Cost  
+For existing push-based systems, a *hybrid model* targets *active followers*:  
+1. **Identify Influencers**: Users with >500k followers.  
+2. **Track Active Followers**: Users who’ve engaged (liked, commented, refreshed) in the last 7 days.  
+3. **Push to Actives, Pull for Inactives**:  
+   - Push new posts to active followers’ inboxes.  
+   - Asynchronously backfill inboxes for inactive followers.  
+
+**Tradeoff**: Adds complexity (tracking active users) but reduces fanout for large accounts.  
+
+
+### Closing Thoughts  
+Building high-concurrency systems requires balancing:  
+- **Performance**: Use metrics, parallelization, and targeted optimizations.  
+- **Scalability**: Leverage load balancers and service registries.  
+- **Cost**: Choose feed architectures (pull, hybrid) that match user behavior.  
+
+Remember: There’s no one-size-fits-all solution. Analyze your traffic patterns, test rigorously, and iterate to find the right tradeoffs.  
+
+
+### Key Takeaways  
+1. **Performance**: Prioritize data-driven optimization, track percentiles, and optimize for your system’s CPU/IO profile.  
+2. **Load Balancing**: Combine LVS/Nginx for scale, use client-side balancing for microservices, and implement health checks.  
+3. **Feed Architectures**: Pull reduces storage/cost; hybrid balances freshness for large accounts.  
+
+Use these patterns as building blocks, and adapt them to your unique use case!

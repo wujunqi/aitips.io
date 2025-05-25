@@ -1,0 +1,438 @@
+---
+title: "Building a MiniSpring: Integrating IoC with MVC, JdbcTemplate, and AOP via Dynamic Proxies"
+date: "2024-09-30"
+tags: ["Java", "Spring", "IoC", "MVC", "JDBC", "AOP", "Dynamic Proxy"]
+series: "Build Your Own MiniSpring"
+categories: "backend"
+summary: "Learn to create a simplified Spring-like framework by integrating IoC with MVC, building a reusable JdbcTemplate, and adding AOP using JDK dynamic proxies. Explore Servlet lifecycle, JDBC templating, and proxy-based aspect orientation."
+images:
+  [
+    "/static/images/banners/81.jpeg",
+  ]
+authors: ["default"]
+---
+
+## Introduction to MiniSpring  
+MiniSpring is a hands-on learning project that replicates core Spring features—**IoC (Inversion of Control)**, **MVC (Model-View-Controller)**, **data access**, and **AOP (Aspect-Oriented Programming)**—to demystify how enterprise frameworks work. In this guide, we’ll walk through three critical implementations:  
+
+
+## Part 1: Integrating IoC with MVC  
+The goal is to let MVC Controllers access Beans managed by the IoC container. To do this, we leverage the **Servlet lifecycle** (defined in the Servlet specification) to bootstrap the IoC container alongside the web application.  
+
+
+### 1.1 Servlet Container Bootstrapping  
+A Java web app’s configuration lives in `web.xml` (under `WEB-INF`). Key elements include:  
+- `context-param`: Global initialization parameters.  
+- `listener`: Executes code during app startup/shutdown.  
+- `servlet`: Defines servlets (like our `DispatcherServlet`).  
+
+The Servlet container (e.g., Tomcat) follows this startup sequence:  
+```mermaid
+flowchart LR
+    A[Load web.xml] --> B[Read context-param]
+    B --> C[Create ServletContext]
+    C --> D[Initialize Listeners]
+    D --> E[Initialize Filters]
+    E --> F[Initialize Servlets]
+```  
+
+
+### 1.2 Bootstrapping IoC with `ContextLoaderListener`  
+We use a `ServletContextListener` to start the IoC container **before** servlets initialize. This mirrors Spring’s `ContextLoaderListener`.  
+
+#### Step 1: Define `ContextLoaderListener`  
+```java
+package com.minis.web;
+
+import javax.servlet.*;
+
+public class ContextLoaderListener implements ServletContextListener {
+    public static final String CONFIG_LOCATION_PARAM = "contextConfigLocation";
+    private WebApplicationContext context;
+
+    @Override
+    public void contextInitialized(ServletContextEvent event) {
+        initWebApplicationContext(event.getServletContext());
+    }
+
+    private void initWebApplicationContext(ServletContext servletContext) {
+        String configPath = servletContext.getInitParameter(CONFIG_LOCATION_PARAM);
+        WebApplicationContext wac = new AnnotationConfigWebApplicationContext(configPath);
+        wac.setServletContext(servletContext);
+        this.context = wac;
+        servletContext.setAttribute(
+            WebApplicationContext.ROOT_WEB_APPLICATION_CONTEXT_ATTRIBUTE, 
+            this.context
+        );
+    }
+
+    // contextDestroyed() omitted for brevity
+}
+```  
+
+#### Step 2: Configure `web.xml`  
+Declare the listener and IoC config file path:  
+```xml
+&lt;context-param&gt;
+    &lt;param-name&gt;contextConfigLocation</param-name>
+    <param-value>applicationContext.xml</param-value>
+</context-param>
+<listener>
+    <listener-class>com.minis.web.ContextLoaderListener</listener-class>
+</listener>
+```  
+
+
+### 1.3 Update `DispatcherServlet` to Use IoC  
+The `DispatcherServlet` (MVC’s core) now fetches the IoC container from `ServletContext` during initialization:  
+
+```java
+public class DispatcherServlet extends HttpServlet {
+    private WebApplicationContext webApplicationContext;
+
+    @Override
+    public void init(ServletConfig config) throws ServletException {
+        super.init(config);
+        // Retrieve IoC container from ServletContext
+        this.webApplicationContext = (WebApplicationContext) 
+            getServletContext().getAttribute(
+                WebApplicationContext.ROOT_WEB_APPLICATION_CONTEXT_ATTRIBUTE
+            );
+        // ... rest of initialization (scan packages, build URL mappings)
+    }
+}
+```  
+
+
+### 1.4 Validation  
+Test with a Controller using `@RequestMapping`:  
+```java
+package com.test;
+
+import com.minis.web.RequestMapping;
+
+public class HelloWorldBean {
+    @RequestMapping("/test")
+    public String doTest() {
+        return "hello world for doGet!";
+    }
+}
+```  
+
+Start Tomcat and visit `localhost:8080/test`—the response confirms MVC now uses Beans from the IoC container.  
+
+
+## Part 2: Building JdbcTemplate for Data Access  
+JDBC code is repetitive (connect, query, close, etc.). We use the **template pattern** and **callback pattern** to abstract boilerplate.  
+
+
+### 2.1 JDBC Workflow & Template Pattern  
+A typical JDBC flow has 6 steps:  
+1. Load driver  
+2. Get connection  
+3. Create `Statement`/`PreparedStatement`  
+4. Execute SQL  
+5. Process results  
+6. Close resources  
+
+We extract steps 1–4 and 6 into `JdbcTemplate`, leaving result processing to subclasses (via `doInStatement`):  
+
+```java
+public abstract class JdbcTemplate {
+    public Object query(String sql) {
+        Connection con = null;
+        PreparedStatement stmt = null;
+        ResultSet rs = null;
+        Object result = null;
+
+        try {
+            // Step 1: Load driver (hardcoded for demo)
+            Class.forName("com.microsoft.sqlserver.jdbc.SQLServerDriver");
+            // Step 2: Get connection (hardcoded for demo)
+            con = DriverManager.getConnection(
+                "jdbc:sqlserver://localhost:1433;databasename=DEMO;user=sa;password=Sql2016;"
+            );
+            // Step 3: Create Statement
+            stmt = con.prepareStatement(sql);
+            // Step 4: Execute SQL
+            rs = stmt.executeQuery();
+            // Step 5: Process results (delegated to subclass)
+            result = doInStatement(rs);
+        } catch (Exception e) {
+            e.printStackTrace();
+        } finally {
+            // Step 6: Close resources
+            try { rs.close(); stmt.close(); con.close(); } catch (Exception e) {}
+        }
+        return result;
+    }
+
+    protected abstract Object doInStatement(ResultSet rs);
+}
+```  
+
+
+### 2.2 Simplify with Callback Pattern  
+Instead of subclasses, pass result processing as a **callback** (eliminates per-entity subclasses):  
+
+#### Step 1: Define `StatementCallback`  
+```java
+public interface StatementCallback {
+    Object doInStatement(Statement stmt) throws SQLException;
+}
+```  
+
+#### Step 2: Refactor `JdbcTemplate.query()`  
+```java
+public Object query(StatementCallback callback) {
+    Connection con = null;
+    Statement stmt = null;
+    Object result = null;
+
+    try {
+        // ... (load driver, get connection)
+        stmt = con.createStatement();
+        // Delegate result processing to callback
+        result = callback.doInStatement(stmt);
+    } catch (Exception e) { /* ... */ } 
+    finally { /* ... close resources ... */ }
+    return result;
+}
+```  
+
+#### Step 3: Use Callback in Business Logic  
+```java
+public User getUserInfo(int userid) {
+    final String sql = "select id, name, birthday from users where id=" + userid;
+    return (User) jdbcTemplate.query((stmt) -> {
+        ResultSet rs = stmt.executeQuery(sql);
+        User user = new User();
+        if (rs.next()) {
+            user.setId(rs.getInt("id"));
+            user.setName(rs.getString("name"));
+            user.setBirthday(new Date(rs.getDate("birthday").getTime()));
+        }
+        return user;
+    });
+}
+```  
+
+
+### 2.3 Integrate with IoC  
+Declare `JdbcTemplate` as a Bean in `applicationContext.xml`:  
+```xml
+&lt;bean id="jdbcTemplate" class="com.minis.jdbc.core.JdbcTemplate" /&gt;
+```  
+
+Inject it into services with `@Autowired`:  
+```java
+public class UserService {
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    // ... use jdbcTemplate to query data ...
+}
+```  
+
+
+### 2.4 DataSource Abstraction  
+Hardcoding DB credentials is fragile. Use `DataSource` to centralize connection logic:  
+
+#### Step 1: Implement `SingleConnectionDataSource`  
+```java
+public class SingleConnectionDataSource implements DataSource {
+    private String driverClassName;
+    private String url;
+    private String username;
+    private String password;
+
+    @Override
+    public Connection getConnection() throws SQLException {
+        try {
+            Class.forName(driverClassName);
+            return DriverManager.getConnection(url, username, password);
+        } catch (ClassNotFoundException e) {
+            throw new SQLException("Driver not found: " + driverClassName, e);
+        }
+    }
+
+    // Getters/setters for driverClassName, url, username, password
+}
+```  
+
+#### Step 2: Configure `DataSource` in `applicationContext.xml`  
+```xml
+<bean id="dataSource" class="com.minis.jdbc.datasource.SingleConnectionDataSource">
+    <property name="driverClassName" value="com.microsoft.sqlserver.jdbc.SQLServerDriver"/>
+    <property name="url" value="jdbc:sqlserver://localhost:1433;databasename=DEMO;"/>
+    <property name="username" value="sa"/>
+    <property name="password" value="Sql2016"/>
+</bean>
+
+<bean id="jdbcTemplate" class="com.minis.jdbc.core.JdbcTemplate">
+    <property name="dataSource" ref="dataSource"/>
+</bean>
+```  
+
+
+## Part 3: Implementing AOP with Dynamic Proxies  
+AOP addresses **cross-cutting concerns** (e.g., logging, transactions) by separating them from business logic. We use JDK dynamic proxies to inject behavior dynamically.  
+
+
+### 3.1 Proxy Pattern Basics  
+A proxy acts as a middleman between the client and the real service. For example:  
+
+```java
+public interface Subject {
+    String doAction(String name);
+}
+
+public class RealSubject implements Subject {
+    public String doAction(String name) {
+        System.out.println("RealSubject: doAction(" + name + ")");
+        return "SUCCESS";
+    }
+}
+
+public class ProxySubject implements Subject {
+    private Subject realSubject = new RealSubject();
+
+    public String doAction(String name) {
+        System.out.println("Proxy: Before doAction");
+        String result = realSubject.doAction(name);
+        System.out.println("Proxy: After doAction");
+        return result;
+    }
+}
+```  
+
+Static proxies require manual code for every service—**dynamic proxies** solve this.  
+
+
+### 3.2 JDK Dynamic Proxies  
+Java’s `java.lang.reflect.Proxy` creates proxies at runtime. Key components:  
+- `InvocationHandler`: Intercepts method calls.  
+- `Proxy.newProxyInstance()`: Generates the proxy object.  
+
+#### Step 1: Define `InvocationHandler`  
+```java
+public class DynamicProxyHandler implements InvocationHandler {
+    private Object target;
+
+    public DynamicProxyHandler(Object target) {
+        this.target = target;
+    }
+
+    @Override
+    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+        System.out.println("Before method: " + method.getName());
+        Object result = method.invoke(target, args);
+        System.out.println("After method: " + method.getName());
+        return result;
+    }
+}
+```  
+
+#### Step 2: Create a Proxy  
+```java
+Subject realSubject = new RealSubject();
+InvocationHandler handler = new DynamicProxyHandler(realSubject);
+Subject proxy = (Subject) Proxy.newProxyInstance(
+    Subject.class.getClassLoader(),
+    new Class&lt;?&gt;[] { Subject.class },
+    handler
+);
+proxy.doAction("Test"); // Outputs "Before...", "RealSubject...", "After..."
+```  
+
+
+### 3.3 Non-Invasive AOP with `FactoryBean`  
+To avoid hardcoding proxies in business code, use Spring’s `FactoryBean` pattern: a Bean that produces **another Bean** (the proxy).  
+
+#### Step 1: `FactoryBean` Interface  
+```java
+public interface FactoryBean&lt;T&gt; {
+    T getObject() throws Exception;
+    Class&lt;?&gt; getObjectType();
+    default boolean isSingleton() { return true; }
+}
+```  
+
+#### Step 2: `ProxyFactoryBean` Implementation  
+```java
+public class ProxyFactoryBean implements FactoryBean&lt;Object&gt; {
+    private Object target;
+    private AopProxyFactory aopProxyFactory = new DefaultAopProxyFactory();
+
+    @Override
+    public Object getObject() throws Exception {
+        AopProxy proxy = aopProxyFactory.createAopProxy(target);
+        return proxy.getProxy();
+    }
+
+    // Getters/setters for target, aopProxyFactory
+}
+```  
+
+#### Step 3: AOP Proxy with JDK Dynamic Proxy  
+```java
+public class JdkDynamicAopProxy implements AopProxy, InvocationHandler {
+    private Object target;
+
+    public JdkDynamicAopProxy(Object target) {
+        this.target = target;
+    }
+
+    @Override
+    public Object getProxy() {
+        return Proxy.newProxyInstance(
+            JdkDynamicAopProxy.class.getClassLoader(),
+            target.getClass().getInterfaces(),
+            this
+        );
+    }
+
+    @Override
+    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+        System.out.println("AOP: Before method " + method.getName());
+        Object result = method.invoke(target, args);
+        System.out.println("AOP: After method " + method.getName());
+        return result;
+    }
+}
+```  
+
+
+### 3.4 Configure AOP in `applicationContext.xml`  
+Declare the real service and proxy:  
+```xml
+<bean id="realAction" class="com.test.service.Action1" />
+<bean id="action" class="com.minis.aop.ProxyFactoryBean">
+    <property name="target" ref="realAction"/>
+</bean>
+```  
+
+Inject the proxy into a Controller:  
+```java
+public class HelloWorldBean {
+    @Autowired
+    private IAction action;
+
+    @RequestMapping("/testAop")
+    public void doTestAop(HttpServletRequest req, HttpServletResponse res) {
+        action.doAction(); // Triggers AOP-enhanced method
+    }
+}
+```  
+
+
+## Final Thoughts  
+By building MiniSpring, we’ve demystified:  
+- **IoC-MVC Integration**: Leveraging the Servlet lifecycle to bootstrap the IoC container.  
+- **JdbcTemplate**: Reducing JDBC boilerplate with templates and callbacks.  
+- **AOP with Dynamic Proxies**: Separating cross-cutting concerns using runtime proxies.  
+
+These patterns mirror Spring’s core design—study them to deepen your understanding of enterprise Java frameworks. The full source code is available in our open-source repository (explore configurations, tests, and edge cases!).  
+
+
+**Next in the series**: We’ll explore advanced features like transaction management, component scanning, and CGLIB proxies for AOP. Stay tuned!

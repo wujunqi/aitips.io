@@ -1,0 +1,263 @@
+---
+title: 'Machine Learning for Beginners: Environment Setup, Time Series with RNN, and Overfitting Solutions'
+date: '2025-05-25'
+tags: ['Python', 'Jupyter', 'RNN', 'LSTM', 'Time Series', 'Overfitting']
+series: "Zero-based practical machine learning"
+categories: "ai"
+summary: 'Learn to set up Jupyter Notebook, build an LSTM for time series prediction, and tackle overfitting with pruning and regularization in this hands-on machine learning guide.'
+images:
+  [
+    '/static/images/banners/98.jpeg',
+  ]
+authors: ['default']
+---
+
+# Machine Learning for Beginners: Environment, Time Series with RNN, and Overfitting  
+
+
+Welcome to this practical guide for machine learning newcomers! In this series, we’ll walk through three core pillars of ML: **setting up your development environment**, **building a Recurrent Neural Network (RNN) for time series prediction**, and **understanding/mitigating overfitting**. Let’s start with the tools you need.  
+
+
+## Part 1: Set Up Your Workspace with Jupyter Notebook  
+
+Machine learning thrives on experimentation, and [Jupyter Notebook](https://jupyter.org/) is the perfect tool for interactive coding, visualization, and documentation. Here’s how to get started:  
+
+
+### Step 1: Install Anaconda (Python + Jupyter + Packages)  
+Anaconda is a free distribution that bundles Python, Jupyter Notebook, and essential data science libraries. Install it from the [Anaconda official website](https://www.anaconda.com/products/individual) (select your OS, follow default installation prompts).  
+
+
+### Step 2: Launch Jupyter Notebook  
+After installation, launch Jupyter Notebook via:  
+- **Anaconda Navigator** (graphical interface), or  
+- **Command line**: Run `jupyter notebook` (preferred for faster startup).  
+
+Jupyter opens in your browser, displaying your local file directory. Click **New > Python 3** to create a new notebook.  
+
+
+### Step 3: Jupyter Basics: Cells, Execution, and Packages  
+Jupyter notebooks use **cells** to separate code and text:  
+- **Code cells** run Python code (e.g., `print("Hello World")`).  
+- **Markdown cells** add text, images, or formulas (like this section!).  
+
+
+#### Install a Package: Plotly (for Visualization)  
+To install Plotly (a data visualization library), run this in a code cell:  
+```python
+!pip install plotly  # The "!" executes shell commands in Jupyter
+```  
+
+
+#### Import and Use Plotly  
+Import Plotly’s `express` module (simplifies plotting) and create a **funnel chart** (to show user drop-off in app usage stages, for example):  
+
+```python
+import plotly.express as px
+import pandas as pd
+
+# Sample data: app user conversion stages
+stages = ["Visits", "Downloads", "Signups", "Searches", "Purchases"]
+data = {"number": [59, 32, 18, 9, 2], "stage": stages}
+df = pd.DataFrame(data)
+
+# Create and display the funnel chart
+fig = px.funnel(df, x="number", y="stage")
+fig.show()
+```  
+
+Run this cell, and a funnel chart will appear—no complex setup needed!  
+
+
+### Key Jupyter Shortcuts  
+Boost productivity with these shortcuts (toggle between **edit mode** (green border) and **command mode** (blue border) using `Esc`/`Enter`):  
+- `M`: Convert a cell to Markdown.  
+- `Y`: Convert a cell to Code.  
+- `Shift + Enter`: Run a cell and move to the next.  
+
+
+## Part 2: Time Series Prediction with LSTM (RNN)  
+
+Time series data (e.g., stock prices, app usage, sensor readings) depends on **historical context**. Recurrent Neural Networks (RNNs) excel here—especially LSTMs (Long Short-Term Memory), which solve the “short-term memory” issue of vanilla RNNs.  
+
+
+### Problem: Predict App Daily Activations  
+We’ll predict future daily activations for a flower delivery app using its historical data (spanning 2019–2020).  
+
+
+### Step 1: Load and Preprocess Data  
+Download the dataset from [Kaggle](https://www.kaggle.com/tohuangjia/flower-app) (or use the sample data). Load and visualize the data:  
+
+```python
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+# Load data with Date as the index
+df = pd.read_csv('app.csv', index_col='Date', parse_dates=['Date'])
+df["Activation"].plot(figsize=(12, 4), title="App Activation Over Time")
+plt.show()
+```  
+
+
+#### Split Train/Test Data  
+Use data before `2020-10-01` for training, and data from `2020-10-01` onward for testing:  
+
+```python
+train = df[:'2020-09-30']["Activation"].values.reshape(-1, 1)
+test = df['2020-10-01':]["Activation"].values.reshape(-1, 1)
+```  
+
+
+### Step 2: Normalize and Create Sequences  
+Neural networks perform better with normalized data. We also convert time series into **sequences** (using 60 prior days as features for each prediction):  
+
+```python
+from sklearn.preprocessing import MinMaxScaler
+
+scaler = MinMaxScaler(feature_range=(0, 1))
+train_scaled = scaler.fit_transform(train)
+
+# Create sequences: X = 60 prior days, y = current day's value
+X_train, y_train = [], []
+for i in range(60, len(train_scaled)):
+    X_train.append(train_scaled[i-60:i, 0])  # 60 timesteps as features
+    y_train.append(train_scaled[i, 0])       # Current value as label
+X_train, y_train = np.array(X_train), np.array(y_train)
+X_train = np.reshape(X_train, (X_train.shape[0], X_train.shape[1], 1))  # Shape: (samples, timesteps, features)
+```  
+
+
+### Step 3: Build LSTM Model with Keras  
+LSTMs handle long-term dependencies. Let’s stack 4 LSTM layers:  
+
+```python
+from tensorflow.keras.models import Sequential
+from tensorflow.keras.layers import LSTM, Dense
+
+model = Sequential()
+# Input LSTM layer: return sequences for stacked LSTMs
+model.add(LSTM(50, return_sequences=True, input_shape=(X_train.shape[1], 1)))
+model.add(LSTM(50, return_sequences=True))  # Stacked LSTM layer
+model.add(LSTM(50, return_sequences=True))  # Another stacked LSTM layer
+model.add(LSTM(50))                         # Final LSTM layer (no sequence return)
+model.add(Dense(1))                         # Output layer (predicts 1 value)
+
+# Compile the model
+model.compile(loss='mean_squared_error', optimizer='rmsprop', metrics=['mae'])
+model.summary()  # Print model architecture
+```  
+
+
+### Step 4: Train and Predict  
+Train for 50 epochs, then predict on the test set (don’t forget to unscale predictions!):  
+
+```python
+# Train the model
+history = model.fit(X_train, y_train, epochs=50, validation_split=0.2)
+
+# Prepare test data (include 60 prior days for the first test sample)
+test_scaled = scaler.transform(np.concatenate([train[-60:], test]))
+X_test = []
+for i in range(60, len(test_scaled)):
+    X_test.append(test_scaled[i-60:i, 0])
+X_test = np.array(X_test)
+X_test = np.reshape(X_test, (X_test.shape[0], X_test.shape[1], 1))
+
+# Predict and unscale predictions
+predictions = model.predict(X_test)
+predictions = scaler.inverse_transform(predictions)
+```  
+
+
+### Visualize Predictions  
+Plot actual vs. predicted activations:  
+
+```python
+plt.figure(figsize=(12, 4))
+plt.plot(test, label='Actual Activations')
+plt.plot(predictions, label='Predicted Activations')
+plt.legend()
+plt.show()
+```  
+
+
+## Part 3: Understand and Fix Overfitting  
+
+Overfitting occurs when a model “memorizes” training data (perfect training score, poor test score). Let’s fix it with **pruning (for decision trees)** and **regularization (for linear regression)**.  
+
+
+### What Is Overfitting?  
+Imagine a model that predicts “success” only if training data matches exactly—it fails on new data. This happens when models are too complex or data is limited.  
+
+
+### Fix 1: Prune Decision Trees  
+Decision trees overfit by growing too deep. Limit depth with `max_depth`:  
+
+```python
+from sklearn.tree import DecisionTreeRegressor
+from sklearn.metrics import r2_score
+
+# Overfitting tree (no depth limit)
+overfit_tree = DecisionTreeRegressor()
+overfit_tree.fit(X_train, y_train)
+print("Overfit Tree - Train R²:", r2_score(y_train, overfit_tree.predict(X_train)))  # Likely 1.0 (overfitted)
+print("Overfit Tree - Test R²:", r2_score(y_test, overfit_tree.predict(X_test)))    # Low score (poor generalization)
+
+# Pruned tree (max_depth=3)
+pruned_tree = DecisionTreeRegressor(max_depth=3)
+pruned_tree.fit(X_train, y_train)
+print("Pruned Tree - Train R²:", r2_score(y_train, pruned_tree.predict(X_train)))  # Lower than 1.0
+print("Pruned Tree - Test R²:", r2_score(y_test, pruned_tree.predict(X_test)))    # Higher than overfit tree
+```  
+
+
+### Fix 2: Regularize Linear Regression  
+Add penalty terms to loss functions (L1/L2) to shrink model weights:  
+
+```python
+from sklearn.linear_model import Lasso, Ridge
+
+# Regularized models
+lasso = Lasso(alpha=0.1)  # L1 regularization (shrinks some weights to 0)
+ridge = Ridge(alpha=1.0)  # L2 regularization (shrinks all weights)
+
+lasso.fit(X_train, y_train)
+ridge.fit(X_train, y_train)
+
+# Compare test scores
+print("Lasso - Test R²:", r2_score(y_test, lasso.predict(X_test)))
+print("Ridge - Test R²:", r2_score(y_test, ridge.predict(X_test)))
+```  
+
+
+## Final Thoughts  
+
+You’ve now:  
+1. Set up Jupyter Notebook for interactive ML experimentation.  
+2. Built an LSTM to predict time series data (app activations).  
+3. Learned to detect and fix overfitting with pruning and regularization.  
+
+Remember: ML is iterative—start simple, validate, and optimize. In future posts, we’ll explore more advanced techniques, but for now, practice these fundamentals!  
+
+
+### Bonus: Mermaid Diagrams  
+
+Visualize an RNN’s memory mechanism:  
+
+```mermaid
+flowchart LR
+    A[Current Input] --> B[Hidden State&lt;br /&gt;(Previous Memory)]
+    B --> C[New Hidden State&lt;br /&gt;(Update Memory)]
+    C --> D[Output&lt;br /&gt;(Prediction)]
+```  
+
+Visualize overfitting stages:  
+
+```mermaid
+flowchart TB
+    A[Underfitting&lt;br /&gt;High Bias, Low Variance] --> B[Balanced&lt;br /&gt;Good Generalization]
+    B --> C[Overfitting&lt;br /&gt;Low Bias, High Variance]
+```  
+
+
+Feel free to experiment with the code, tweak hyperparameters, and share your results. Happy coding!

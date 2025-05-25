@@ -1,0 +1,226 @@
+---
+title: "Mastering Core Video Technologies: H264 Bitstream, SVC Encoding, and FLV/MP4 Containers"
+date: "2024-09-30"
+tags: ["H264", "SVC", "Video Encoding", "FLV", "MP4"]
+series: "Overcoming video technology"
+categories: "backend"
+summary: "This guide explores essential video technologies: H264 bitstream structure for efficient encoding, Scalable Video Coding (SVC) for adaptive streaming, and FLV/MP4 containers for media delivery. Learn how these components work together to enable robust video systems in real-world applications."
+images:
+  [
+    "/static/images/banners/57.jpeg",
+  ]
+authors: ["default"]
+---
+
+Video technology powers everything from Zoom calls to Netflix streams. To build reliable video systems, you need to understand three core layers: **encoding (H264 bitstream structure)**, **adaptive delivery (SVC)**, and **media packaging (FLV/MP4 containers)**. Let’s break down each layer and how they work together.
+
+
+## 1. H264 Bitstream Structure: The Language of Encoded Video  
+H264 is the backbone of modern video encoding. Its bitstream structure defines how encoded video data—including frames, parameters, and metadata—is organized. Let’s dissect its key components.  
+
+
+### Frame Types: I, P, B, and IDR Frames  
+H264 classifies frames by how they’re encoded and referenced:  
+- **I-Frames** (Intra-coded): Use only *intra-frame* prediction (no reference to other frames). They’re self-contained but large.  
+- **P-Frames** (Predicted): Use *inter-frame* prediction, referencing only *previous* frames (forward prediction). Smaller than I-frames but depend on prior frames.  
+- **B-Frames** (Bi-predicted): Reference *both previous and future* frames (bidirectional prediction). Smallest but introduce decoding complexity.  
+
+To prevent error propagation (e.g., a lost P-frame breaking all subsequent frames), H264 uses **IDR Frames** (Instant Decoding Refresh). IDR frames act as “hard resets”: frames after an IDR cannot reference frames *before* it.  
+
+
+### GOP: Group of Pictures  
+A **GOP (Group of Pictures)** is a sequence of frames starting with an IDR frame and ending just before the next IDR frame. GOP size (distance between IDR frames) balances tradeoffs:  
+- Larger GOPs → Fewer I-frames → Higher compression efficiency.  
+- Smaller GOPs → More I-frames → Better error resilience (critical for live streams like Twitch).  
+
+
+### Slice: Parallel Encoding Units  
+To enable parallel processing, H264 splits frames into **Slices**—independent coding units containing one or more 16x16 *macroblocks* (the smallest coding unit). Slices let multiple CPU cores encode a single frame simultaneously, though inter-slice prediction is disabled (slightly reducing compression).  
+
+
+### NALU: Network Abstraction Layer Unit  
+H264 packages data into **NALUs (Network Abstraction Layer Units)**, which act as “packets” for encoded data. Every NALU has:  
+- A 1-byte **header** (fields: `F` (forbidden bit, must be 0), `NRI` (priority), `Type` (defines NALU content)).  
+- A **payload** (e.g., an I-slice, SPS/PPS parameter sets).  
+
+Key NALU types include:  
+- `SPS` (Sequence Parameter Set): Global video info (resolution, framerate).  
+- `PPS` (Picture Parameter Set): Coding params (entropy coding, QP).  
+- `IDR Slice`: A special I-frame that resets reference dependencies.  
+
+
+### Bitstream Formats: Annexb vs. MP4  
+H264 uses two bitstream formats:  
+- **Annexb**: Uses *start codes* (`00 00 00 01` or `00 00 01`) to separate NALUs. Used in live streams (e.g., RTMP).  
+- **MP4**: Uses *length prefixes* (4-byte headers) to specify NALU size. Used in on-demand videos (e.g., MP4 files).  
+
+
+### Engineering Challenges & Solutions  
+- **Multi-Slice Frame Boundaries**: Use `first_mb_in_slice` (in Slice headers) to detect frame starts (value = 0 → new frame).  
+- **Extract Resolution from SPS**: Decode SPS fields like `pic_width_in_mbs_minus1` and `pic_height_in_map_units_minus1`, then calculate actual dimensions.  
+- **Calculate QP (Quantization Parameter)**: Combine PPS’s `pic_init_qp_minus26` with Slice headers’ `slice_qp_delta` to get per-slice QP.  
+
+
+## 2. Scalable Video Coding (SVC): Adaptive Streaming for Diverse Networks  
+In multi-participant video calls (e.g., Google Meet with 100+ users), devices have wildly different network conditions. SVC solves this by creating a *single bitstream with multiple decodable sub-streams*—allowing servers to send the right quality to each device.  
+
+
+### Why SVC? The “One Size Fits None” Problem  
+In a 100-person call:  
+- 99 users have 100Mbps connections.  
+- 1 user has 500Kbps.  
+
+Without SVC, you’d force everyone to 500Kbps (blurry video) or let the slow user buffer (freezing). SVC lets you send:  
+- Low-quality sub-stream (500Kbps) to the slow user.  
+- High-quality sub-stream (100Mbps) to everyone else.  
+
+
+### How SVC Works: Layered Bitstreams  
+An SVC bitstream is split into **layers** (e.g., 3 layers):  
+- **Layer 0**: Baseline (lowest quality, standalone decodable).  
+- **Layer 1**: Depends on Layer 0 (better quality).  
+- **Layer 2**: Depends on Layers 0+1 (highest quality).  
+
+Servers analyze each device’s bandwidth and send the highest layer set the network can handle.  
+
+
+### SVC Types: Temporal vs. Spatial Scalability  
+SVC has two flavors, optimized for different use cases:  
+
+#### Temporal SVC (Frame Rate Scaling)  
+Temporal SVC splits a bitstream into layers with different frame rates. For example:  
+- Layer 0: 10fps (baseline).  
+- Layer 1: 10fps (enhancement, depends on Layer 0).  
+- Total: 20fps (Layers 0+1).  
+
+**How it works**: Adjust reference frame structures so lower layers don’t depend on higher layers. If a high layer is dropped, lower layers still decode (frame rate drops, but no freezing).  
+
+*Pros*: Compatible with most decoders (uses standard H264 reference structures).  
+*Cons*: Slight compression loss (∼10-15% for 2-3 layers) due to non-consecutive frame references.  
+
+
+#### Spatial SVC (Resolution Scaling)  
+Spatial SVC splits a bitstream into layers with different resolutions (e.g., 360p + 720p → 1080p total).  
+
+*Pros*: Granular quality control.  
+*Cons*: Not supported by most decoders (H264/VP8 don’t natively support it). WebRTC instead uses *multiple encoders* (one per resolution) to mimic spatial SVC.  
+
+
+### Temporal SVC in Practice: RTP & Server Logic  
+To implement temporal SVC:  
+1. **Encode with Layer Info**: Use libraries like `openh264` to add layer metadata (e.g., layer ID, frame dependencies) to RTP packets.  
+2. **Server Bandwidth Prediction**: Predict each device’s bandwidth (via delay/loss-based algorithms).  
+3. **Layer Selection**: Send the highest layer set the network can handle. For a 600Kbps device, send only Layer 0; for 1.5Mbps, send Layers 0+1.  
+4. **Decoder Logic**: Use RTP headers (e.g., VP8’s RTP descriptor) to check if a frame depends on missing layers (if so, skip decoding to avoid artifacts).  
+
+
+## 3. Video Containers: FLV and MP4  
+Containers like FLV and MP4 *package* encoded video/audio data with metadata (resolution, timestamps, codecs) for playback.  
+
+
+### FLV: Lightweight for Streaming  
+FLV is a staple in live streaming (e.g., RTMP, HTTP-FLV). Its structure:  
+- **FLV Header** (9 bytes): Magic (`FLV`), version, flags (audio/video presence), data offset.  
+- **FLV Body**: Series of `Tag`s + `Previous Tag Size` (4 bytes, for backward seeking).  
+
+Tags come in three types:  
+- **Script Tag**: Metadata (resolution, duration, framerate).  
+- **Audio Tag**: Encoded audio (codec, sample rate, data).  
+- **Video Tag**: Encoded video (codec, frame type, AVC packet info, data).  
+
+For H264 in FLV, video tags include `CTS` (Composition Time Stamp) to handle B-frames (PTS = DTS + CTS).  
+
+
+### MP4: Flexible for On-Demand  
+MP4 is the de facto standard for video files (e.g., YouTube downloads). It uses **Boxes** (nested data units) to organize data:  
+- **ftyp Box**: File type info (compatibility).  
+- **moov Box**: Metadata (tracks, samples, timestamps).  
+- **mdat Box**: Raw media data (video/audio samples).  
+
+Key `moov` sub-boxes:  
+- `mvhd`: Movie header (time scale, duration).  
+- `trak`: Track metadata (video/audio).  
+- `mdia`: Media info (codec, time scale).  
+- `minf`: Media information (sample tables).  
+- `stbl`: Sample table (duration, size, keyframes, chunk offsets).  
+
+
+### Engineering FLV/MP4: Sample Logic  
+To parse an MP4 file:  
+1. **Locate Samples**: Use `stsc` (sample-chunk mapping) + `stco` (chunk offsets) + `stsz` (sample sizes) to find sample positions.  
+2. **Identify Keyframes**: Check `stss` (key frame indices).  
+3. **Calculate Timestamps**: Use `stts` (sample durations) + `ctts` (PTS-DTS offsets) to get PTS for each sample.  
+
+
+## Putting It All Together  
+These technologies form a pipeline:  
+1. **H264 Encoding**: Compress raw video into efficient bitstreams with SPS/PPS, slices, and NALUs.  
+2. **SVC Adaptation**: Create layered bitstreams for dynamic quality adjustment in variable networks.  
+3. **Container Packaging**: Wrap encoded data in FLV (live) or MP4 (on-demand) with metadata for playback.  
+
+By mastering these layers, you’ll build video systems that handle everything from 1:1 calls to 100k+ viewer live events.  
+
+
+### Visual Summaries (Mermaid Diagrams)  
+
+#### H264 Bitstream Hierarchy  
+```mermaid
+flowchart LR
+    A[Video Sequence] --> B[GOPs&lt;br /&gt;(IDR-I-P-B Frames)]
+    B --> C[Frames]
+    C --> D[Slices&lt;br /&gt;(Parallel Coding Units)]
+    D --> E[Macroblocks&lt;br /&gt;(16x16 Blocks)]
+    E --> F[Subblocks&lt;br /&gt;(4x4, 8x8, etc.)]
+    G[NALUs] --> B
+    G --> H[SPS/PPS&lt;br /&gt;(Parameter Sets)]
+    H --> I[NALU Header&lt;br /&gt;(F, NRI, Type)]
+    I --> J[NALU Data&lt;br /&gt;(Slice Data / Params)]
+```
+
+#### Temporal SVC Reference Structure (2-Layer Example)  
+```mermaid
+flowchart LR
+    A[Frame 0 (I, Layer 0)] --> B[Frame 1 (P, Layer 1, Ref: Frame 0)]
+    A --> C[Frame 2 (P, Layer 0, Ref: Frame 0)]
+    C --> D[Frame 3 (P, Layer 1, Ref: Frame 2)]
+    D --> E[Frame 4 (P, Layer 0, Ref: Frame 0)]
+    E --> F[Frame 5 (P, Layer 1, Ref: Frame 4)]
+```
+
+#### FLV Structure  
+```mermaid
+flowchart TB
+    FLV[FLV File] --> Header[FLV Header&lt;br /&gt;(9 bytes: 'FLV', version, flags, data offset)]
+    FLV --> Body[FLV Body&lt;br /&gt;(Tags + Previous Tag Sizes)]
+    Body --> Tag[Tag&lt;br /&gt;(Tag Header + Tag Data)]
+    Tag --> TagHeader[Tag Header&lt;br /&gt;(11 bytes: type, data size, timestamp, stream ID)]
+    TagHeader --> TagData[Tag Data&lt;br /&gt;(Script / Audio / Video)]
+    TagData --> Script[Script Tag&lt;br /&gt;(MetaData: resolution, duration, etc.)]
+    TagData --> Audio[Audio Tag&lt;br /&gt;(Codec, sample rate, data)]
+    TagData --> Video[Video Tag&lt;br /&gt;(Codec, frame type, AVC packet, data)]
+```
+
+#### MP4 Box Hierarchy  
+```mermaid
+flowchart TB
+    MP4[MP4 File] --> ftyp[ftyp Box&lt;br /&gt;(File type info)]
+    MP4 --> moov[moov Box&lt;br /&gt;(Metadata: tracks, samples)]
+    MP4 --> mdat[mdat Box&lt;br /&gt;(Media data: video/audio samples)]
+    moov --> mvhd[mvhd Box&lt;br /&gt;(Movie header: time scale, duration)]
+    moov --> trak[Video/Audio Trak Box&lt;br /&gt;(Track metadata)]
+    trak --> tkhd[tkhd Box&lt;br /&gt;(Track header: width, height, volume)]
+    trak --> mdia[mdia Box&lt;br /&gt;(Media info)]
+    mdia --> mdhd[mdhd Box&lt;br /&gt;(Media header: time scale, language)]
+    mdia --> hdlr[hdlr Box&lt;br /&gt;(Handler: video/audio type)]
+    mdia --> minf[minf Box&lt;br /&gt;(Media information)]
+    minf --> stbl[stbl Box&lt;br /&gt;(Sample table)]
+    stbl --> stts[stts Box&lt;br /&gt;(Sample durations)]
+    stbl --> ctts[ctts Box&lt;br /&gt;(PTS-DTS offsets)]
+    stbl --> stss[stss Box&lt;br /&gt;(Key frames)]
+    stbl --> stsc[stsc Box&lt;br /&gt;(Sample-chunk mapping)]
+    stbl --> stco[stco/co64 Box&lt;br /&gt;(Chunk offsets)]
+    stbl --> stsz[stsz Box&lt;br /&gt;(Sample sizes)]
+```  
+
+
+Whether you’re building a Zoom competitor or a Netflix clone, these technologies form the foundation of reliable, high-quality video systems. Dive into code (e.g., `openh264` for SVC, `FFmpeg` for container manipulation) to see these concepts in action!
